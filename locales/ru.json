@@ -20,9 +20,7 @@
   "mode": {
     "label": "Режим",
     "freeze": "Freeze",
-    "teleport": "Teleport",
-    "freeze_hint": "Не получаете обновления: все замирают у вас на экране.",
-    "teleport_hint": "Не отправляете ввод: вы замираете для других, они двигаются у вас."
+    "teleport": "Teleport"
   },
   "action": {
     "start": "Запустить",

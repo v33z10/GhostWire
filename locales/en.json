@@ -20,9 +20,7 @@
   "mode": {
     "label": "Mode",
     "freeze": "Freeze",
-    "teleport": "Teleport",
-    "freeze_hint": "Not receiving updates: everyone freezes on your screen.",
-    "teleport_hint": "Not sending input: you freeze for others, they still move for you."
+    "teleport": "Teleport"
   },
   "action": {
     "start": "Start",

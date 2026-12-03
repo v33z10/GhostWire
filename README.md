@@ -44,7 +44,7 @@ The window is about 420x440, dark with an orange accent and an orange ghost mark
 
 4. Every matching packet is re-injected except the held direction:
    - `Freeze` drops inbound packets: your client stops receiving server updates, so opponents freeze on your screen while your input still reaches the server.
-   - `Teleport` drops outbound packets: the server stops receiving your input, so your character freezes for other players while you still see them moving. Keep-Alive above ~200 lets movement packets through and weakens the effect.
+   - `Teleport` drops packets in both directions: you stop seeing updates and the server stops receiving your input. Nobody moves on your screen, nobody sees you move, and on release the client snaps to the authoritative position - the teleport. Keep-Alive above ~200 lets packets through and weakens the effect.
 5. Packets are read and re-injected one by one through the stable pydivert path. A monitor thread refreshes the port list every two seconds and reopens the handle only when the game moves to a completely different port set.
 6. Payloads of the configured Keep-Alive size are always forwarded.
 
@@ -96,7 +96,7 @@ If the session runs for three seconds with `seen 0`, the panel warns you: no pac
 | Mode | Dropped direction | What you see | What others see |
 | --- | --- | --- | --- |
 | Freeze | Inbound | Opponents stop moving | You keep moving normally |
-| Teleport | Outbound | They still move on your screen | Your character freezes for them |
+| Teleport | Both directions | Nobody moves on your screen | Nobody sees you move; you snap on release |
 
 ## Keep-Alive
 
@@ -266,7 +266,7 @@ GhostWire changes traffic only through the backend you enable and only for the c
 
 4. Каждый подходящий пакет возвращается в стек, кроме удерживаемого направления:
    - `Freeze` отбрасывает входящие: клиент не получает обновления сервера, соперники замирают у вас на экране, а ваш ввод продолжает доходить.
-   - `Teleport` отбрасывает исходящие: сервер не получает ввод, ваш персонаж замирает для других, но их движение вы видите. Keep-Alive выше ~200 пропускает пакеты движения и ослабляет эффект.
+   - `Teleport` отбрасывает пакеты в обе стороны: вы не получаете обновления, сервер не получает ваш ввод. Никто не двигается у вас на экране, никто не видит вашего движения, а после отпускания клиент прыгает к серверной позиции - это и есть телепорт. Keep-Alive выше ~200 пропускает пакеты и ослабляет эффект.
 5. Пакеты читаются и возвращаются по одному через стабильный путь pydivert. Поток-монитор раз в две секунды обновляет порты и переоткрывает handle только при полной смене набора портов.
 6. Пакеты указанного размера Keep-Alive всегда проходят.
 
@@ -318,7 +318,7 @@ python main.py
 | Режим | Что отбрасывается | Что видите вы | Что видят другие |
 | --- | --- | --- | --- |
 | Freeze | Входящие | Соперники останавливаются | Вы двигаетесь как обычно |
-| Teleport | Исходящие | Чужие у вас двигаются | Ваш персонаж замирает для них |
+| Teleport | Обе стороны | У вас никто не двигается | Вас не видят; после отпускания вы прыгаете |
 
 ## Keep-Alive
 

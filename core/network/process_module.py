@@ -356,9 +356,12 @@ class ProcessUdpNetworkModule(NetworkModule):
             port = 0
         if self._ports and port not in self._ports:
             return False
-        if self._mode is Mode.FREEZE:
-            return inbound
-        return bool(getattr(packet, "is_outbound", False))
+        if self._mode is Mode.TELEPORT:
+            # Teleport freezes the whole exchange: the client neither sees the
+            # server nor is seen by it. On release the position snaps, which is
+            # the teleport effect players expect.
+            return True
+        return inbound
 
     def _is_keepalive(self, payload: bytes) -> bool:
         """Keep-alive packets are the small payloads up to the configured size."""

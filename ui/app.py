@@ -46,7 +46,7 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.2.7"
+    VERSION = "1.2.8"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
@@ -174,19 +174,19 @@ class GhostWireApp(ctk.CTk):
         self.brand_label = ctk.CTkLabel(
             brand_text,
             text="GhostWire",
-            font=ui.theme.font(15, "bold", display=True),
+            font=ui.theme.font(16, "bold", display=True),
             text_color=ui.color("text"),
             anchor="w",
         )
-        self.brand_label.grid(row=0, column=0, sticky="w")
+        self.brand_label.pack(side="left")
         self.meta_label = ctk.CTkLabel(
             brand_text,
             text=f"v{self.VERSION} · by v33z10",
-            font=ui.theme.font(11),
+            font=ui.theme.font(13),
             text_color=ui.color("text_muted"),
             anchor="w",
         )
-        self.meta_label.grid(row=0, column=1, sticky="sw", padx=(8, 0), pady=(0, 2))
+        self.meta_label.pack(side="left", padx=(10, 0))
 
         actions = ctk.CTkFrame(header, fg_color="transparent")
         actions.grid(row=0, column=2, sticky="e")

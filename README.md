@@ -22,7 +22,7 @@ The window is about 420x440, dark with an orange accent and a transparent orange
 
 - **Process-scoped traffic hold.** Only the UDP sockets of the selected process are filtered.
 - **Freeze and Teleport.** Inbound hold and outbound hold, selected from the panel.
-- **Keep-Alive by packet size.** Payloads up to N bytes (1-500) bypass the hold, so the game keeps its heartbeat. Raise N to 300-500 if the game still disconnects.
+- **Keep-Alive by packet size.** Payloads up to N bytes (1-9999) bypass the hold, so the game keeps its heartbeat. 9999 effectively forwards almost everything and weakens the hold; use the smallest value that keeps the game connected.
 - **Auto-shutdown.** Countdown in seconds with a live timer.
 - **Global hotkeys.** Keyboard combinations and mouse buttons, strict mode on by default.
 - **Always on top** with a one-click mini mode.
@@ -100,7 +100,7 @@ If the session runs for three seconds with `seen 0`, the panel warns you: no pac
 
 ## Keep-Alive
 
-Keep-Alive is a maximum packet payload size, not a byte pattern. Set the field to a size slightly above the game's heartbeat payload (1-500 bytes, for example `180` or `500`). Every held packet whose payload is at most that size is forwarded, while the large game-state packets stay held.
+Keep-Alive is a maximum packet payload size, not a byte pattern. The length is the UDP payload only, without the IP/UDP headers. Set the field to a size slightly above the game's heartbeat payload (1-9999 bytes, for example `180` or `500`). Every held packet whose payload is at most that size is forwarded, while the large game-state packets stay held. `9999` is effectively pass-through and disables the hold. After each session the log records the most common payload sizes and how many packets Keep-Alive rescued, so you can verify the heartbeat size instead of guessing.
 
 Open the field in the panel, type the size and press Enter or click elsewhere (the value commits on focus loss). The value is stored in `%APPDATA%\GhostWire\config.json` and survives restarts.
 
@@ -125,7 +125,7 @@ If the game runs elevated, GhostWire must run elevated as well, otherwise Window
 | `network_module` | `"process"` / `"null"` | Real backend or simulation |
 | `network_process` | string | Target image names, comma-separated (default: web and Store builds) |
 | `keepalive_enabled` | bool | Keep-Alive switch |
-| `keepalive_size` | 1-500 | Maximum payload size forwarded during a hold |
+| `keepalive_size` | 1-9999 | Maximum payload size forwarded during a hold |
 | `auto_shutdown_enabled` | bool | Auto-shutdown switch |
 | `auto_shutdown_seconds` | 1-3600 | Countdown length |
 | `hotkey_enabled` | bool | Global shortcut switch |
@@ -244,7 +244,7 @@ GhostWire changes traffic only through the backend you enable and only for the c
 
 - **Удержание только для процесса.** Фильтруются только UDP-сокеты выбранного процесса.
 - **Freeze и Teleport.** Удержание входящего и исходящего потока.
-- **Keep-Alive по размеру пакета.** Payload до N байт (1-500) проходит мимо удержания, чтобы игра не теряла heartbeat. Если игра всё равно отключается, поднимите N до 300-500.
+- **Keep-Alive по размеру пакета.** Payload до N байт (1-9999) проходит мимо удержания, чтобы игра не теряла heartbeat. 9999 фактически пропускает почти всё и ослабляет удержание; ставьте минимальное значение, при котором игра не отключается.
 - **Авто-выключение.** Отсчёт в секундах с живым таймером.
 - **Глобальные хоткеи.** Клавиатура и кнопки мыши, строгий режим включён.
 - **Поверх всех окон** и мини-режим в один клик.
@@ -322,7 +322,7 @@ python main.py
 
 ## Keep-Alive
 
-Keep-Alive - это максимальный размер payload, а не байтовый шаблон. Укажите размер чуть больше heartbeat-пакета игры (1-500 байт, например `180` или `500`). Все удерживаемые пакеты с payload не больше этого значения проходят, а крупные пакеты игрового состояния остаются в удержании.
+Keep-Alive - это максимальный размер payload, а не байтовый шаблон. Длина считается по UDP payload, без заголовков IP/UDP. Укажите размер чуть больше heartbeat-пакета игры (1-9999 байт, например `180` или `500`). Все удерживаемые пакеты с payload не больше этого значения проходят, а крупные пакеты игрового состояния остаются в удержании. `9999` фактически пропускает всё и отключает удержание. После каждой сессии в лог пишутся самые частые размеры payload и сколько пакетов спас Keep-Alive - так размер heartbeat можно проверить, а не угадывать.
 
 Поле находится на панели: введите размер и нажмите Enter или кликните в другое место (значение сохраняется при потере фокуса). Значение хранится в `%APPDATA%\GhostWire\config.json`.
 
@@ -347,7 +347,7 @@ Keep-Alive - это максимальный размер payload, а не ба�
 | `network_module` | `"process"` / `"null"` | Реальный бэкенд или симуляция |
 | `network_process` | строка | Имена целевых процессов через запятую (по умолчанию веб- и Store-версия) |
 | `keepalive_enabled` | bool | Переключатель Keep-Alive |
-| `keepalive_size` | 1-500 | Максимальный размер payload, проходящего при удержании |
+| `keepalive_size` | 1-9999 | Максимальный размер payload, проходящего при удержании |
 | `auto_shutdown_enabled` | bool | Авто-выключение |
 | `auto_shutdown_seconds` | 1-3600 | Длительность отсчёта |
 | `hotkey_enabled` | bool | Глобальный хоткей |

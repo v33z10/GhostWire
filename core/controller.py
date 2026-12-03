@@ -85,7 +85,7 @@ class Controller:
         self._push_keepalive()
 
     def set_keepalive_size(self, size: int) -> None:
-        self._settings.keepalive_size = max(1, min(500, int(size)))
+        self._settings.keepalive_size = max(1, min(9999, int(size)))
         self._push_keepalive()
 
     def _push_keepalive(self) -> None:

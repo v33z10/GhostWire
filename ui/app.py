@@ -46,7 +46,7 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.2.9"
+    VERSION = "1.3.0"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
@@ -429,7 +429,7 @@ class GhostWireApp(ctk.CTk):
             value = int(str(raw).strip())
         except (TypeError, ValueError):
             value = 0
-        if not 1 <= value <= 500:
+        if not 1 <= value <= 9999:
             self.show_toast(self.ui.t("keepalive.invalid"), "warning")
             self._refresh_views()
             return

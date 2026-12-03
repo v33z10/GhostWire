@@ -101,6 +101,7 @@ class ProcessUdpNetworkModule(NetworkModule):
         self._packets_seen = 0
         self._packets_held = 0
         self._keepalive_passed = 0
+        self._size_counts: dict[int, int] = {}
         self._last_error: str | None = None
 
     # ------------------------------------------------------------- metadata
@@ -137,6 +138,10 @@ class ProcessUdpNetworkModule(NetworkModule):
     @property
     def packets_seen(self) -> int:
         return self._packets_seen
+
+    def packet_sizes(self, limit: int = 6) -> list[tuple[int, int]]:
+        """Most common UDP payload sizes: (payload bytes, packet count)."""
+        return sorted(self._size_counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
 
     @property
     def keepalive_passed(self) -> int:
@@ -255,14 +260,20 @@ class ProcessUdpNetworkModule(NetworkModule):
         for thread in (worker, monitor):
             if thread is not None and thread is not threading.current_thread():
                 thread.join(timeout=2.0)
-        LOG.info("process module deactivated (%d packets held)", self._packets_held)
+        LOG.info(
+            "process module deactivated (%d packets held, keep-alive <= %s passed %d, top payload sizes %s)",
+            self._packets_held,
+            self._keepalive_size,
+            self._keepalive_passed,
+            self.packet_sizes(),
+        )
 
     def set_mode(self, mode: Mode) -> None:
         self._mode = mode
         LOG.debug("process module mode -> %s", mode.value)
 
     def set_keepalive_size(self, size: int | None) -> None:
-        self._keepalive_size = int(size) if size and 1 <= int(size) <= 500 else None
+        self._keepalive_size = int(size) if size and 1 <= int(size) <= 9999 else None
 
     @property
     def is_active(self) -> bool:
@@ -335,9 +346,15 @@ class ProcessUdpNetworkModule(NetworkModule):
     def _process(self, handle: Any, packet: Any) -> None:
         self._packets_seen += 1
         payload = bytes(getattr(packet, "payload", b"") or b"")
+        size = len(payload)
+        if size and (size in self._size_counts or len(self._size_counts) < 4096):
+            self._size_counts[size] = self._size_counts.get(size, 0) + 1
         if payload and self._is_keepalive(payload):
-            self._keepalive_passed += 1
-            self._on_keepalive(packet, handle)
+            # Count only packets the hold would otherwise have dropped, so the
+            # counter really reflects heartbeat rescue, not normal traffic.
+            if self._should_hold(packet):
+                self._keepalive_passed += 1
+                self._on_keepalive(packet, handle)
             self._send(handle, packet)
             return
         if self._should_hold(packet):

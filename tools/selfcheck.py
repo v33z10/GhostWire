@@ -152,7 +152,7 @@ def test_settings() -> None:
             "theme": "neon",
             "mode": 42,
             "auto_shutdown_seconds": 99999,
-            "keepalive_size": 9999,
+            "keepalive_size": 10000,
             "window_geometry": "nonsense",
             "always_on_top": "no",
             "network_module": "hack",
@@ -163,7 +163,7 @@ def test_settings() -> None:
     check("invalid theme rejected", broken.theme == "dark")
     check("invalid mode rejected", broken.mode == "freeze")
     check("seconds clamped", broken.auto_shutdown_seconds == 3600)
-    check("keep-alive clamped", broken.keepalive_size == 500)
+    check("keep-alive clamped", broken.keepalive_size == 9999)
     check("geometry rejected", broken.window_geometry == "")
     check("bool coerced", broken.always_on_top is False)
     check("invalid backend rejected", broken.network_module == "process")
@@ -484,6 +484,9 @@ def test_process_module() -> None:
     check("keepalive accepts smaller", module._is_keepalive(b"x" * 179))
     check("keepalive rejects larger", not module._is_keepalive(b"x" * 181))
     check("keepalive accepts 1 byte", module._is_keepalive(b"x") is True)
+    module.set_keepalive_size(9999)
+    check("keepalive accepts 9999", module._is_keepalive(b"x" * 9999))
+    check("keepalive rejects 10000", not module._is_keepalive(b"x" * 10000))
     module.set_keepalive_size(1)
     check("keepalive size 1", module._is_keepalive(b"x"))
     module.set_keepalive_size(None)
@@ -491,6 +494,49 @@ def test_process_module() -> None:
 
     module._active = False
     check("inactive module holds nothing", not module._should_hold(FakePacket(True, 40000, 5000)))
+
+    # Heartbeat behaviour: small periodic payloads are forwarded, game state is held.
+    class SinkHandle:
+        def __init__(self) -> None:
+            self.sent = []
+
+        def send(self, packet) -> None:  # noqa: ANN001
+            self.sent.append(packet)
+
+        def close(self) -> None:
+            return None
+
+    heartbeat = FakePacket(True, 40000, 5000, b"h" * 24)
+    state = FakePacket(True, 40000, 5000, b"s" * 1200)
+    outbound = FakePacket(False, 5000, 53640, b"o" * 24)
+    module._active = True
+    module.set_mode(Mode.FREEZE)
+    module.set_keepalive_size(100)
+    module._packets_held = 0
+    module._packets_seen = 0
+    module._keepalive_passed = 0
+    sink = SinkHandle()
+    for packet in (heartbeat, state, outbound):
+        module._process(sink, packet)
+    check("heartbeat forwarded", sink.sent.count(heartbeat) == 1)
+    check("game state held in freeze", sink.sent.count(state) == 0)
+    check("outbound passes in freeze", sink.sent.count(outbound) == 1)
+    check("keepalive counter only counts bypass", module.keepalive_passed == 1)
+    check("held counter", module.packets_held == 1)
+    check("payload histogram", module.packet_sizes()[0][0] in (24, 1200), str(module.packet_sizes()))
+
+    module.set_mode(Mode.TELEPORT)
+    sink = SinkHandle()
+    for packet in (heartbeat, state):
+        module._process(sink, packet)
+    check("heartbeat passes in teleport", sink.sent.count(heartbeat) == 1)
+    check("state held in teleport", sink.sent.count(state) == 0)
+
+    module.set_keepalive_size(9999)
+    sink = SinkHandle()
+    module._process(sink, state)
+    check("9999 passes state too", sink.sent.count(state) == 1)
+    module.set_keepalive_size(None)
     module.deactivate()
 
     try:
@@ -652,6 +698,14 @@ def test_ui() -> None:
             check("compact width", app.winfo_width() == 420, str(app.winfo_width()))
             check("compact height", app.winfo_height() <= 500, str(app.winfo_height()))
             check("strip is readable", int(app.dashboard.network_text.cget("height")) >= 22)
+            app.set_keepalive_size("9999")
+            pump(3)
+            check("9999 accepted by UI", app.settings.keepalive_size == 9999, str(app.settings.keepalive_size))
+            app.set_keepalive_size("10000")
+            pump(3)
+            check("10000 rejected by UI", app.settings.keepalive_size == 9999, str(app.settings.keepalive_size))
+            app.set_keepalive_size("180")
+            pump(3)
             check("credits are readable", app.meta_label.cget("font").cget("size") >= 13)
             check("dashboard visible", app.dashboard.winfo_ismapped())
             check("status label", app.dashboard.status_label.cget("text") in {"IDLE", "ОЖИДАНИЕ"})

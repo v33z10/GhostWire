@@ -95,7 +95,7 @@ class Settings:
             mode=_as_choice(data.get("mode"), VALID_MODES, defaults.mode),
             keepalive_enabled=_as_bool(data.get("keepalive_enabled"), defaults.keepalive_enabled),
             keepalive_size=_as_int(
-                data.get("keepalive_size"), defaults.keepalive_size, 1, 500
+                data.get("keepalive_size"), defaults.keepalive_size, 1, 9999
             ),
             auto_shutdown_enabled=_as_bool(
                 data.get("auto_shutdown_enabled"), defaults.auto_shutdown_enabled

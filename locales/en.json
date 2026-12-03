@@ -45,7 +45,7 @@
   },
   "keepalive": {
     "title": "Keep-Alive",
-    "description": "Packets up to this payload size (1-500 bytes) bypass the hold. Larger values keep the connection alive better but weaken the hold; use 1-200 for Teleport.",
+    "description": "Packets up to this payload size (1-9999 bytes) bypass the hold. Larger values keep the connection alive better but weaken the hold; use 1-200 for Teleport.",
     "enabled": "Enable Keep-Alive",
     "enabled_hint": "Pass small heartbeat packets through the hold",
     "bytes": "Byte patterns",
@@ -53,7 +53,7 @@
     "empty": "No patterns yet",
     "add": "Add pattern",
     "placeholder": "0x1F 0x2B A0",
-    "invalid": "Enter a packet size from 1 to 500 bytes",
+    "invalid": "Enter a packet size from 1 to 9999 bytes",
     "delete": "Remove",
     "count": "{count} patterns",
     "saved": "Keep-Alive patterns saved",
@@ -240,7 +240,7 @@
     "holding": "Holding {held}/{seen}",
     "no_packets": "No packets matched yet. Check the target process and make sure you are in a match.",
     "holding_ka": "Holding {held}/{seen} · KA {ka}",
-    "keepalive_empty": "Keep-Alive is on, but no {size}-byte packets matched yet."
+    "keepalive_empty": "Keep-Alive is on, but no packets up to {size} bytes matched yet."
   },
   "process": {
     "title": "Detect process",

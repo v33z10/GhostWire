@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import customtkinter as ctk
+from PIL import Image
 
 from audio import AudioService
 from config import ConfigManager, default_activation_sound, default_deactivation_sound
@@ -46,7 +47,7 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.3.2"
+    VERSION = "1.3.3"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
@@ -152,21 +153,45 @@ class GhostWireApp(ctk.CTk):
         header.grid_propagate(False)
         self._header = header
 
-        # Ghost glyph itself is orange and large; no coloured plate behind it.
-        self.brand_icon = IconButton(
-            header,
-            ui,
-            "logo",
-            size=34,
-            button_size=42,
-            tint=ui.color("accent"),
-            command=lambda: self.show_view("control"),
-            tooltip=lambda: ui.t("app.title"),
-        )
-        self.brand_icon.configure(
-            fg_color="transparent",
-            hover_color=ui.color("surface_high"),
-        )
+        # Use the real application artwork in the header, not the old ghost glyph.
+        brand_image = None
+        icon_png = Path(__file__).resolve().parent.parent / "assets" / "app.png"
+        if icon_png.is_file():
+            try:
+                pil_image = Image.open(icon_png).convert("RGBA")
+                brand_image = ctk.CTkImage(
+                    light_image=pil_image, dark_image=pil_image, size=(36, 36)
+                )
+            except Exception:  # pragma: no cover - broken asset must not block startup
+                LOG.debug("brand icon could not be loaded", exc_info=True)
+        if brand_image is not None:
+            self.brand_icon = ctk.CTkButton(
+                header,
+                text="",
+                image=brand_image,
+                width=42,
+                height=42,
+                fg_color="transparent",
+                hover_color=ui.color("surface_high"),
+                corner_radius=8,
+                command=lambda: self.show_view("control"),
+            )
+            add_tooltip(self.brand_icon, ui, lambda: ui.t("app.title"))
+        else:
+            self.brand_icon = IconButton(
+                header,
+                ui,
+                "logo",
+                size=34,
+                button_size=42,
+                tint=ui.color("accent"),
+                command=lambda: self.show_view("control"),
+                tooltip=lambda: ui.t("app.title"),
+            )
+            self.brand_icon.configure(
+                fg_color="transparent",
+                hover_color=ui.color("surface_high"),
+            )
         self.brand_icon.grid(row=0, column=0, sticky="w", padx=(0, 7))
 
         brand_text = ctk.CTkFrame(header, fg_color="transparent")

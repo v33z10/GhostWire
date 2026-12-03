@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import Any, Iterable, Sequence
 
 from core.models import Mode
@@ -45,6 +46,8 @@ __all__ = [
 DEFAULT_PROCESSES = ("RobloxPlayerBeta.exe", "Windows10Universal.exe")
 DEFAULT_PROCESS = DEFAULT_PROCESSES[0]
 _MAX_FILTER_PORTS = 48
+_BATCH_SIZE = 64
+_DRAIN_SECONDS = 0.12
 
 
 def build_udp_filter(ports: Iterable[int]) -> str:
@@ -88,6 +91,7 @@ class ProcessUdpNetworkModule(NetworkModule):
         self._active = False
         self._stop = threading.Event()
         self._restart = threading.Event()
+        self._drain_until = 0.0
         self._handle: Any | None = None
         self._worker: threading.Thread | None = None
         self._monitor: threading.Thread | None = None
@@ -203,6 +207,7 @@ class ProcessUdpNetworkModule(NetworkModule):
             except Exception as exc:  # noqa: BLE001 - driver/permission failures
                 raise NetworkError(f"cannot open WinDivert: {exc}", code="driver") from exc
 
+            self._configure_queue(handle)
             self._handle = handle
             self._packets_held = 0
             self._packets_seen = 0
@@ -232,11 +237,17 @@ class ProcessUdpNetworkModule(NetworkModule):
             if not self._active and self._handle is None:
                 return
             self._active = False
-            self._stop.set()
+            # Keep reading for a moment with holds disabled so queued packets
+            # are re-injected instead of being discarded when the handle closes.
+            self._drain_until = time.monotonic() + _DRAIN_SECONDS
             handle = self._handle
-            self._handle = None
             worker = self._worker
             monitor = self._monitor
+        if self._drain_until:
+            time.sleep(_DRAIN_SECONDS)
+        with self._lock:
+            self._stop.set()
+            self._handle = None
             self._worker = None
             self._monitor = None
         if handle is not None:
@@ -286,6 +297,7 @@ class ProcessUdpNetworkModule(NetworkModule):
                 self._last_error = f"cannot reopen WinDivert: {exc}"
                 LOG.exception("cannot reopen WinDivert handle")
                 return None
+            self._configure_queue(self._handle)
             LOG.info("WinDivert handle opened with filter: %s", spec)
             return self._handle
 
@@ -295,7 +307,7 @@ class ProcessUdpNetworkModule(NetworkModule):
             if handle is None:
                 break
             try:
-                packet = handle.recv()
+                packets = self._recv_batch(handle)
             except Exception as exc:  # noqa: BLE001 - handle closed on purpose
                 with self._lock:
                     self._handle = None
@@ -304,12 +316,16 @@ class ProcessUdpNetworkModule(NetworkModule):
                 if self._restart.is_set():
                     self._restart.clear()
                     continue
+                if self._drain_until and time.monotonic() < self._drain_until:
+                    continue
                 self._last_error = str(exc)
                 LOG.warning("WinDivert receive failed: %s", exc)
                 break
 
+            if not packets:
+                continue
             try:
-                self._process(handle, packet)
+                self._process_batch(handle, packets)
             except Exception:  # noqa: BLE001 - never kill the worker
                 LOG.exception("packet handling failed")
 
@@ -318,6 +334,62 @@ class ProcessUdpNetworkModule(NetworkModule):
             handle, self._handle = self._handle, None
         if handle is not None:
             self._close_handle(handle)
+
+    @staticmethod
+    def _configure_queue(handle: Any) -> None:
+        """Give the driver a deep queue so bursts are not dropped."""
+        try:
+            from pydivert import Param  # noqa: PLC0415
+
+            handle.set_param(Param.QUEUE_LEN, 8192)
+            handle.set_param(Param.QUEUE_TIME, 2048)
+            handle.set_param(Param.QUEUE_SIZE, 16 * 1024 * 1024)
+        except Exception:  # noqa: BLE001 - older drivers keep defaults
+            LOG.debug("WinDivert queue parameters unsupported", exc_info=True)
+
+    @staticmethod
+    def _recv_batch(handle: Any) -> list[Any]:
+        try:
+            batch = getattr(handle, "recv_batch", None)
+            if callable(batch):
+                return list(batch(_BATCH_SIZE, timeout=0.05))
+        except TypeError:  # pragma: no cover - older pydivert signature
+            return [handle.recv()]
+        return [handle.recv()]
+
+    @staticmethod
+    def _send_batch(handle: Any, packets: list[Any]) -> None:
+        batch = getattr(handle, "send_batch", None)
+        if callable(batch):
+            try:
+                batch(packets, recalculate_checksum=False)
+                return
+            except TypeError:  # pragma: no cover - older pydivert signature
+                pass
+        for packet in packets:
+            try:
+                handle.send(packet, recalculate_checksum=False)
+            except TypeError:  # pragma: no cover - older pydivert signature
+                handle.send(packet)
+            except Exception:  # noqa: BLE001 - packet may already be gone
+                LOG.debug("failed to re-inject a packet", exc_info=True)
+
+    def _process_batch(self, handle: Any, packets: list[Any]) -> None:
+        forward: list[Any] = []
+        for packet in packets:
+            self._packets_seen += 1
+            payload = bytes(getattr(packet, "payload", b"") or b"")
+            if payload and self._is_keepalive(payload):
+                self._keepalive_passed += 1
+                self._on_keepalive(packet, handle)
+                forward.append(packet)
+                continue
+            if self._should_hold(packet):
+                self._packets_held += 1
+                continue
+            forward.append(packet)
+        if forward:
+            self._send_batch(handle, forward)
 
     def _process(self, handle: Any, packet: Any) -> None:
         self._packets_seen += 1
@@ -399,12 +471,12 @@ class ProcessUdpNetworkModule(NetworkModule):
             if not pids:
                 continue
             with self._lock:
-                changed = ports != self._ports
+                changed = bool(ports) and self._ports.isdisjoint(ports)
                 self._pids = pids
                 if ports:
                     self._ports = ports
             if changed and ports:
-                LOG.info("UDP endpoints changed: %s", sorted(ports))
+                LOG.info("UDP endpoints moved: %s", sorted(ports))
                 self._restart.set()
                 with self._lock:
                     handle = self._handle

@@ -1,5 +1,9 @@
 # GhostWire
 
+[![Latest release](https://img.shields.io/github/v/release/v33z10/GhostWire)](https://github.com/v33z10/GhostWire/releases/latest)
+
+**Download:** [latest release](https://github.com/v33z10/GhostWire/releases/latest) (Windows 10/11, administrator rights required).
+
 A compact, always-on-top panel for holding game traffic on demand. GhostWire resolves the target process, collects its UDP sockets, and filters only those through WinDivert, so the two hold modes affect the game and nothing else on the machine.
 
 The window is about 420x440, dark with an orange accent and a transparent orange ghost mark (no plate behind icons), and collapses into a 420x72 mini bar while you play. The header shows the program version and the author, v33z10, in the same line.
@@ -21,7 +25,7 @@ The window is about 420x440, dark with an orange accent and a transparent orange
 ## Features
 
 - **Process-scoped traffic hold.** Only the UDP sockets of the selected process are filtered.
-- **Freeze and Teleport.** Inbound hold and outbound hold, selected from the panel.
+- **Freeze and Teleport.** Freeze holds inbound traffic; Teleport holds both directions and snaps to the authoritative position on release.
 - **Keep-Alive by packet size.** Payloads up to N bytes (1-9999) bypass the hold, so the game keeps its heartbeat. 9999 effectively forwards almost everything and weakens the hold; use the smallest value that keeps the game connected.
 - **Auto-shutdown.** Countdown in seconds with a live timer.
 - **Global hotkeys.** Keyboard combinations and mouse buttons, strict mode on by default.
@@ -243,7 +247,7 @@ GhostWire changes traffic only through the backend you enable and only for the c
 ## Возможности
 
 - **Удержание только для процесса.** Фильтруются только UDP-сокеты выбранного процесса.
-- **Freeze и Teleport.** Удержание входящего и исходящего потока.
+- **Freeze и Teleport.** Freeze удерживает входящий поток; Teleport удерживает оба направления и после отпускания прыгает к серверной позиции.
 - **Keep-Alive по размеру пакета.** Payload до N байт (1-9999) проходит мимо удержания, чтобы игра не теряла heartbeat. 9999 фактически пропускает почти всё и ослабляет удержание; ставьте минимальное значение, при котором игра не отключается.
 - **Авто-выключение.** Отсчёт в секундах с живым таймером.
 - **Глобальные хоткеи.** Клавиатура и кнопки мыши, строгий режим включён.

@@ -77,7 +77,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         label = ctk.CTkLabel(
             body,
             text="",
-            font=ui.theme.font(SIZE_SMALL),
+            font=ui.theme.font(SIZE_BODY),
             text_color=ui.color("text_muted"),
             anchor="w",
         )
@@ -114,7 +114,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         backend = ctk.CTkLabel(
             body,
             text="",
-            font=ui.theme.font(SIZE_SMALL),
+            font=ui.theme.font(SIZE_BODY),
             text_color=ui.color("text_muted"),
             anchor="w",
         )
@@ -140,7 +140,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         process_label = ctk.CTkLabel(
             body,
             text="",
-            font=ui.theme.font(SIZE_SMALL),
+            font=ui.theme.font(SIZE_BODY),
             text_color=ui.color("text_muted"),
             anchor="w",
         )
@@ -158,7 +158,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             border_color=ui.color("border_strong"),
             border_width=1,
             text_color=ui.color("text"),
-            font=ui.theme.font(SIZE_SMALL, mono=True),
+            font=ui.theme.font(SIZE_BODY, mono=True),
             placeholder_text=ui.t("settings.process_hint"),
         )
         self.process_entry.grid(row=0, column=0, sticky="ew")
@@ -175,7 +175,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             fg_color=ui.color("surface_alt"),
             hover_color=ui.color("surface_high"),
             text_color=ui.color("text"),
-            font=ui.theme.font(SIZE_TINY),
+            font=ui.theme.font(SIZE_BODY),
             command=self.app.open_process_picker,
         )
         detect.grid(row=0, column=1, sticky="e", padx=(6, 0))
@@ -184,13 +184,13 @@ class SettingsView(ctk.CTkScrollableFrame):
         admin_row.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         admin_row.grid_columnconfigure(1, weight=1)
         self.admin_icon = ctk.CTkLabel(
-            admin_row, text="", image=ui.icon("shield", 14, ui.color("warning")), width=18
+            admin_row, text="", image=ui.icon("shield", 16, ui.color("warning")), width=20
         )
         self.admin_icon.grid(row=0, column=0, sticky="w", padx=(0, 6))
         self.admin_status = ctk.CTkLabel(
             admin_row,
             text="",
-            font=ui.theme.font(SIZE_TINY),
+            font=ui.theme.font(SIZE_BODY),
             text_color=ui.color("warning"),
             anchor="w",
         )
@@ -204,7 +204,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             fg_color=ui.color("accent_soft"),
             hover_color=ui.color("surface_high"),
             text_color=ui.color("accent"),
-            font=ui.theme.font(SIZE_TINY, "bold"),
+            font=ui.theme.font(SIZE_SMALL, "bold"),
             command=self.app.request_elevation,
         )
         self.elevate_button.grid(row=0, column=2, sticky="e")
@@ -212,7 +212,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         note = ctk.CTkLabel(
             body,
             text="",
-            font=ui.theme.font(SIZE_TINY),
+            font=ui.theme.font(SIZE_BODY),
             text_color=ui.color("text_faint"),
             justify="left",
             anchor="w",
@@ -247,7 +247,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.hotkey_value = ctk.CTkLabel(
             combo_row,
             text="",
-            font=ui.theme.font(SIZE_SMALL, mono=True),
+            font=ui.theme.font(SIZE_BODY, mono=True),
             text_color=ui.color("accent"),
             anchor="w",
         )
@@ -304,7 +304,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         frame.grid(row=row, column=0, sticky="ew", pady=(2, 0))
         frame.grid_columnconfigure(1, weight=1)
 
-        ctk.CTkLabel(frame, text="", image=ui.icon(icon, 14, ui.color("text_muted")), width=18).grid(
+        ctk.CTkLabel(frame, text="", image=ui.icon(icon, 16, ui.color("text_muted")), width=20).grid(
             row=0, column=0, sticky="w", padx=(0, 6)
         )
         title = ctk.CTkLabel(
@@ -389,7 +389,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         about = ctk.CTkLabel(
             body,
             text="",
-            font=ui.theme.font(SIZE_TINY),
+            font=ui.theme.font(SIZE_BODY),
             text_color=ui.color("text_faint"),
             justify="left",
             anchor="w",

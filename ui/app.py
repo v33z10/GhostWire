@@ -46,7 +46,7 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.2.8"
+    VERSION = "1.2.9"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
@@ -157,8 +157,8 @@ class GhostWireApp(ctk.CTk):
             header,
             ui,
             "logo",
-            size=32,
-            button_size=40,
+            size=34,
+            button_size=42,
             tint=ui.color("accent"),
             command=lambda: self.show_view("control"),
             tooltip=lambda: ui.t("app.title"),
@@ -194,7 +194,8 @@ class GhostWireApp(ctk.CTk):
             actions,
             ui,
             "chevron-down",
-            button_size=28,
+            size=18,
+            button_size=30,
             command=lambda: self.set_mini(True),
             tooltip=lambda: ui.t("header.mini"),
         )
@@ -203,7 +204,8 @@ class GhostWireApp(ctk.CTk):
             actions,
             ui,
             "sliders",
-            button_size=28,
+            size=18,
+            button_size=30,
             command=self._toggle_view,
         )
         self.nav_button.pack(side="left")
@@ -265,7 +267,8 @@ class GhostWireApp(ctk.CTk):
             bar,
             ui,
             "chevron-up",
-            button_size=28,
+            size=18,
+            button_size=30,
             command=lambda: self.set_mini(False),
             tooltip=lambda: ui.t("header.expand"),
         )

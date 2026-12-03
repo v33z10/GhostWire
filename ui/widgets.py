@@ -317,14 +317,12 @@ class SegmentedControl(ctk.CTkFrame):
             selected = key == self._value
             button.configure(
                 text=self._ui.t(text_key),
-                fg_color=self._ui.color("accent_soft") if selected else "transparent",
+                fg_color=self._ui.color("surface_high") if selected else "transparent",
                 text_color=self._ui.color("accent") if selected else self._ui.color("text_muted"),
-                hover_color=self._ui.color("accent_soft")
-                if selected
-                else self._ui.color("surface_alt"),
+                hover_color=self._ui.color("surface_high"),
                 image=self._ui.icon(
                     icon,
-                    14,
+                    16,
                     self._ui.color("accent") if selected else self._ui.color("text_muted"),
                 ),
             )
@@ -372,7 +370,7 @@ class SwitchRow(ctk.CTkFrame):
         text_column = 0
         if icon:
             ctk.CTkLabel(
-                self, text="", image=ui.icon(icon, 15, ui.color("text_muted")), width=20
+                self, text="", image=ui.icon(icon, 17, ui.color("text_muted")), width=22
             ).grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 8))
             text_column = 1
             self.grid_columnconfigure(1, weight=1)
@@ -453,7 +451,7 @@ def section_title(
 ) -> tuple[ctk.CTkFrame, ctk.CTkLabel, ctk.CTkLabel | None]:
     frame = ctk.CTkFrame(master, fg_color="transparent")
     frame.grid_columnconfigure(1, weight=1)
-    IconChip(frame, ui, icon, size=24, icon_size=12).grid(row=0, column=0, sticky="w", padx=(0, 8))
+    IconChip(frame, ui, icon, size=27, icon_size=19).grid(row=0, column=0, sticky="w", padx=(0, 8))
     title = ctk.CTkLabel(
         frame,
         text=ui.t(text_key),

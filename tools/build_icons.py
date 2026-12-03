@@ -467,9 +467,9 @@ def _dot() -> list[Shape]:
 def _logo() -> list[Shape]:
     """Ghost mark: dome, skirt, eyes."""
     return [
-        arc(12.0, 12.6, 7.2, 180, 360, width=1.6),
-        line((4.8, 12.6), (4.8, 17.6), width=1.6),
-        line((19.2, 12.6), (19.2, 17.6), width=1.6),
+        arc(12.0, 12.6, 7.2, 180, 360, width=1.9),
+        line((4.8, 12.6), (4.8, 17.6), width=1.9),
+        line((19.2, 12.6), (19.2, 17.6), width=1.9),
         poly(
             [
                 (4.8, 17.6),
@@ -482,10 +482,10 @@ def _logo() -> list[Shape]:
                 (17.4, 20.6),
                 (19.2, 17.6),
             ],
-            width=1.6,
+            width=1.9,
         ),
-        dot(9.5, 11.8, 1.05),
-        dot(14.5, 11.8, 1.05),
+        dot(9.5, 11.8, 1.2),
+        dot(14.5, 11.8, 1.2),
     ]
 
 
@@ -715,21 +715,7 @@ def build_app_icon() -> None:
     base = 256
     canvas = base * scale
     img = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    pad = int(canvas * 0.055)
-    draw.rounded_rectangle(
-        [pad, pad, canvas - pad, canvas - pad],
-        radius=int(canvas * 0.22),
-        fill="#0B0D10",
-    )
-    # Decorative wire arc behind the mark.
-    draw.arc(
-        [int(canvas * 0.24), int(canvas * 0.24), int(canvas * 0.76), int(canvas * 0.76)],
-        start=200,
-        end=340,
-        fill="#3A2412",
-        width=int(canvas * 0.02),
-    )
+    # Transparent icon: only the orange ghost, no dark plate.
     glyph = render(_logo(), "#FF8A3D", canvas)
     img.alpha_composite(glyph)
     icon = img.resize((base, base), Image.LANCZOS)

@@ -46,7 +46,7 @@ class BaseDialog(ctk.CTkToplevel):
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.grid(row=0, column=0, sticky="ew", padx=18, pady=(16, 4))
         header.grid_columnconfigure(1, weight=1)
-        IconChip(header, self.ui, icon, size=24, icon_size=12).grid(
+        IconChip(header, self.ui, icon, size=27, icon_size=19).grid(
             row=0, column=0, sticky="w", padx=(0, 8)
         )
         title = ctk.CTkLabel(

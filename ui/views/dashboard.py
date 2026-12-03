@@ -78,7 +78,7 @@ class DashboardView(ctk.CTkFrame):
         body.grid_columnconfigure(1, weight=1)
 
         self.status_dot = ctk.CTkLabel(
-            body, text="", image=ui.icon("dot", 11, ui.color("text_faint")), width=13
+            body, text="", image=ui.icon("dot", 13, ui.color("text_faint")), width=15
         )
         self.status_dot.grid(row=0, column=0, sticky="w")
         self.status_label = ctk.CTkLabel(
@@ -100,7 +100,7 @@ class DashboardView(ctk.CTkFrame):
         self.status_hint = ctk.CTkLabel(
             body,
             text="",
-            font=ui.theme.font(SIZE_SMALL),
+            font=ui.theme.font(SIZE_BODY),
             text_color=ui.color("text_muted"),
             anchor="w",
             justify="left",
@@ -129,7 +129,7 @@ class DashboardView(ctk.CTkFrame):
         frame.grid(row=row, column=0, sticky="ew")
         frame.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(
-            frame, text="", image=self.ui.icon(icon, 15, self.ui.color("text_muted")), width=18
+            frame, text="", image=self.ui.icon(icon, 17, self.ui.color("text_muted")), width=20
         ).grid(row=0, column=0, sticky="w", padx=(0, 8))
         label = ctk.CTkLabel(
             frame,
@@ -268,8 +268,8 @@ class DashboardView(ctk.CTkFrame):
     def _number_entry(self, parent, column: int, value: int) -> ctk.CTkEntry:
         entry = ctk.CTkEntry(
             parent,
-            width=52,
-            height=24,
+            width=56,
+            height=26,
             corner_radius=6,
             fg_color=self.ui.color("surface_alt"),
             border_color=self.ui.color("border_strong"),

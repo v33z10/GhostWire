@@ -4,7 +4,7 @@
 
 A compact Windows lag switch. GhostWire finds the game's UDP sockets and holds only that traffic through WinDivert; the rest of the machine is untouched.
 
-**Download:** [GhostWire-1.3.1.exe](https://github.com/v33z10/GhostWire/releases/latest) · Windows 10/11 · administrator rights required.
+**Download:** [latest release](https://github.com/v33z10/GhostWire/releases/latest) · Windows 10/11 · administrator rights required.
 
 ![Control panel](docs/screenshot-control-dark.png)
 
@@ -20,7 +20,7 @@ A compact Windows lag switch. GhostWire finds the game's UDP sockets and holds o
 
 ## Quick start
 
-1. Run `GhostWire-1.3.1.exe` and confirm UAC.
+1. Run the downloaded `GhostWire-*.exe` and confirm UAC.
 2. Start the game and join a match.
 3. If the bottom strip says the process is not running, open **Settings → Traffic → Detect** and pick the game.
 4. Press **Start** or the hotkey; hold for 3-10 seconds.
@@ -83,7 +83,7 @@ GhostWire is a network-laboratory and single-player testing tool. Use it only wh
 
 Компактный lag-switch для Windows: находит UDP-сокеты игры и удерживает только их через WinDivert, не трогая остальной трафик.
 
-**Скачать:** [GhostWire-1.3.1.exe](https://github.com/v33z10/GhostWire/releases/latest) · Windows 10/11 · нужны права администратора.
+**Скачать:** [последний релиз](https://github.com/v33z10/GhostWire/releases/latest) · Windows 10/11 · нужны права администратора.
 
 ![Панель](docs/screenshot-control-ru.png)
 

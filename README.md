@@ -22,7 +22,7 @@ The window is about 420x420, dark with an orange accent and an orange ghost mark
 
 - **Process-scoped traffic hold.** Only the UDP sockets of the selected process are filtered.
 - **Freeze and Teleport.** Inbound hold and outbound hold, selected from the panel.
-- **Keep-Alive by packet size.** Packets whose payload is exactly N bytes (1-500) bypass the hold, so the game keeps its heartbeat.
+- **Keep-Alive by packet size.** Payloads up to N bytes (1-500) bypass the hold, so the game keeps its heartbeat. Raise N to 300-500 if the game still disconnects.
 - **Auto-shutdown.** Countdown in seconds with a live timer.
 - **Global hotkeys.** Keyboard combinations and mouse buttons, strict mode on by default.
 - **Always on top** with a one-click mini mode.
@@ -86,7 +86,7 @@ Then:
 | `Waiting for UDP traffic` | The process has no UDP sockets yet; join a match |
 | `RobloxPlayerBeta.exe · 3 sockets` | Ready to hold |
 | `... · held 42/seen 128` | Holding works; 42 of 128 packets were dropped |
-| `... · KA 0` | Keep-Alive is on but no packet of that size has matched yet |
+| `... · KA 0` | Keep-Alive is on but no small packet has matched yet; raise the size |
 
 If the session runs for three seconds with `seen 0`, the panel warns you: no packet matched the filter, so either the process or the game state is wrong.
 
@@ -99,7 +99,7 @@ If the session runs for three seconds with `seen 0`, the panel warns you: no pac
 
 ## Keep-Alive
 
-Keep-Alive is a packet size, not a byte pattern. Set the field to the payload size of the game's heartbeat packet (1-500 bytes, for example `180`). Every packet of exactly that size is forwarded through the hold.
+Keep-Alive is a maximum packet payload size, not a byte pattern. Set the field to a size slightly above the game's heartbeat payload (1-500 bytes, for example `180` or `500`). Every held packet whose payload is at most that size is forwarded, while the large game-state packets stay held.
 
 Open the field in the panel, type the size and press Enter or click elsewhere (the value commits on focus loss). The value is stored in `%APPDATA%\GhostWire\config.json` and survives restarts.
 
@@ -124,7 +124,7 @@ If the game runs elevated, GhostWire must run elevated as well, otherwise Window
 | `network_module` | `"process"` / `"null"` | Real backend or simulation |
 | `network_process` | string | Target image names, comma-separated (default: web and Store builds) |
 | `keepalive_enabled` | bool | Keep-Alive switch |
-| `keepalive_size` | 1-500 | Payload size forwarded during a hold |
+| `keepalive_size` | 1-500 | Maximum payload size forwarded during a hold |
 | `auto_shutdown_enabled` | bool | Auto-shutdown switch |
 | `auto_shutdown_seconds` | 1-3600 | Countdown length |
 | `hotkey_enabled` | bool | Global shortcut switch |
@@ -242,7 +242,7 @@ GhostWire changes traffic only through the backend you enable and only for the c
 
 - **Удержание только для процесса.** Фильтруются только UDP-сокеты выбранного процесса.
 - **Freeze и Teleport.** Удержание входящего и исходящего потока.
-- **Keep-Alive по размеру пакета.** Пакеты с payload ровно N байт (1-500) проходят мимо удержания, чтобы игра не теряла heartbeat.
+- **Keep-Alive по размеру пакета.** Payload до N байт (1-500) проходит мимо удержания, чтобы игра не теряла heartbeat. Если игра всё равно отключается, поднимите N до 300-500.
 - **Авто-выключение.** Отсчёт в секундах с живым таймером.
 - **Глобальные хоткеи.** Клавиатура и кнопки мыши, строгий режим включён.
 - **Поверх всех окон** и мини-режим в один клик.
@@ -306,7 +306,7 @@ python main.py
 | `Ожидание UDP-трафика` | У процесса ещё нет UDP-сокетов; зайдите в матч |
 | `RobloxPlayerBeta.exe · 3 сокетов` | Готово к удержанию |
 | `... · удержано 42/128` | Удержание работает: 42 из 128 пакетов отброшено |
-| `... · KA 0` | Keep-Alive включён, но пакетов такого размера пока нет |
+| `... · KA 0` | Keep-Alive включён, но небольших пакетов пока нет; поднимите размер |
 
 Если сессия идёт три секунды с `всего 0`, панель предупредит: ни один пакет не совпал с фильтром, значит процесс или состояние игры выбраны неверно.
 
@@ -319,7 +319,7 @@ python main.py
 
 ## Keep-Alive
 
-Keep-Alive - это размер пакета, а не байтовый шаблон. Укажите размер payload heartbeat-пакета игры (1-500 байт, например `180`). Все пакеты ровно такого размера проходят мимо удержания.
+Keep-Alive - это максимальный размер payload, а не байтовый шаблон. Укажите размер чуть больше heartbeat-пакета игры (1-500 байт, например `180` или `500`). Все удерживаемые пакеты с payload не больше этого значения проходят, а крупные пакеты игрового состояния остаются в удержании.
 
 Поле находится на панели: введите размер и нажмите Enter или кликните в другое место (значение сохраняется при потере фокуса). Значение хранится в `%APPDATA%\GhostWire\config.json`.
 
@@ -344,7 +344,7 @@ Keep-Alive - это размер пакета, а не байтовый шабл
 | `network_module` | `"process"` / `"null"` | Реальный бэкенд или симуляция |
 | `network_process` | строка | Имена целевых процессов через запятую (по умолчанию веб- и Store-версия) |
 | `keepalive_enabled` | bool | Переключатель Keep-Alive |
-| `keepalive_size` | 1-500 | Размер payload, проходящего при удержании |
+| `keepalive_size` | 1-500 | Максимальный размер payload, проходящего при удержании |
 | `auto_shutdown_enabled` | bool | Авто-выключение |
 | `auto_shutdown_seconds` | 1-3600 | Длительность отсчёта |
 | `hotkey_enabled` | bool | Глобальный хоткей |

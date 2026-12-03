@@ -216,7 +216,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             text_color=ui.color("text_faint"),
             justify="left",
             anchor="w",
-            wraplength=380,
+            wraplength=330,
         )
         note.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         self.texts.bind(note, "settings.traffic_note")
@@ -393,7 +393,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             text_color=ui.color("text_faint"),
             justify="left",
             anchor="w",
-            wraplength=370,
+            wraplength=330,
         )
         about.grid(row=2, column=0, sticky="ew")
         self.texts.bind(about, "settings.about_body")

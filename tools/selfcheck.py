@@ -457,6 +457,8 @@ def test_process_module() -> None:
     check("filter is port scoped", spec.startswith("udp and ("))
     check("filter contains ports", "53640" in spec and "1234" in spec)
     check("filter never matches all udp", spec.strip() != "udp")
+    big = build_udp_filter(range(1000, 1200))
+    check("large port set stays bounded", len(big) < 4000, str(len(big)))
     try:
         build_udp_filter([])
         raised = False
@@ -478,9 +480,10 @@ def test_process_module() -> None:
     check("teleport passes inbound", not module._should_hold(FakePacket(True, 40000, 5000)))
 
     module.set_keepalive_size(180)
-    check("keepalive matches size", module._is_keepalive(b"x" * 180))
-    check("keepalive rejects other sizes", not module._is_keepalive(b"x" * 179))
-    check("keepalive accepts 1", module._is_keepalive(b"x") is False)
+    check("keepalive accepts size", module._is_keepalive(b"x" * 180))
+    check("keepalive accepts smaller", module._is_keepalive(b"x" * 179))
+    check("keepalive rejects larger", not module._is_keepalive(b"x" * 181))
+    check("keepalive accepts 1 byte", module._is_keepalive(b"x") is True)
     module.set_keepalive_size(1)
     check("keepalive size 1", module._is_keepalive(b"x"))
     module.set_keepalive_size(None)

@@ -44,6 +44,7 @@ __all__ = [
 
 DEFAULT_PROCESSES = ("RobloxPlayerBeta.exe", "Windows10Universal.exe")
 DEFAULT_PROCESS = DEFAULT_PROCESSES[0]
+_MAX_FILTER_PORTS = 48
 
 
 def build_udp_filter(ports: Iterable[int]) -> str:
@@ -56,6 +57,8 @@ def build_udp_filter(ports: Iterable[int]) -> str:
     unique = sorted({int(port) for port in ports if 0 < int(port) < 65536})
     if not unique:
         raise ValueError("no UDP ports to filter")
+    # WinDivert rejects oversized filters; keep the most useful subset.
+    unique = unique[:_MAX_FILTER_PORTS]
     clauses = " or ".join(
         f"(udp.SrcPort == {port} or udp.DstPort == {port})" for port in unique
     )
@@ -345,8 +348,11 @@ class ProcessUdpNetworkModule(NetworkModule):
         return bool(getattr(packet, "is_outbound", False))
 
     def _is_keepalive(self, payload: bytes) -> bool:
-        """Keep-alive packets are exactly the configured payload size."""
-        return self._keepalive_size is not None and len(payload) == self._keepalive_size
+        """Keep-alive packets are the small payloads up to the configured size."""
+        return (
+            self._keepalive_size is not None
+            and 0 < len(payload) <= self._keepalive_size
+        )
 
     def _on_keepalive(self, packet: Any, handle: Any) -> None:
         """Extension point for a game-specific heartbeat reply.

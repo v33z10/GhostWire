@@ -46,7 +46,7 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.2.3"
+    VERSION = "1.2.4"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
@@ -146,7 +146,7 @@ class GhostWireApp(ctk.CTk):
 
     def _build_header(self) -> None:
         ui = self.ui
-        header = ctk.CTkFrame(self, fg_color="transparent", height=50)
+        header = ctk.CTkFrame(self, fg_color="transparent", height=46)
         header.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 2))
         header.grid_columnconfigure(1, weight=1)
         header.grid_propagate(False)
@@ -178,15 +178,15 @@ class GhostWireApp(ctk.CTk):
             text_color=ui.color("text"),
             anchor="w",
         )
-        self.brand_label.pack(anchor="w")
+        self.brand_label.grid(row=0, column=0, sticky="w")
         self.meta_label = ctk.CTkLabel(
             brand_text,
             text=f"v{self.VERSION} · by v33z10",
-            font=ui.theme.font(9),
+            font=ui.theme.font(11),
             text_color=ui.color("text_muted"),
             anchor="w",
         )
-        self.meta_label.pack(anchor="w")
+        self.meta_label.grid(row=0, column=1, sticky="sw", padx=(8, 0), pady=(0, 2))
 
         actions = ctk.CTkFrame(header, fg_color="transparent")
         actions.grid(row=0, column=2, sticky="e")
@@ -287,7 +287,6 @@ class GhostWireApp(ctk.CTk):
             self.after(20, self._fit_height)
         self._view_name = name
         self._update_nav_button()
-        self.dashboard.refresh()
 
     def _toggle_view(self) -> None:
         self.show_view("control" if self._view_name == "settings" else "settings")
@@ -421,6 +420,9 @@ class GhostWireApp(ctk.CTk):
             self.show_toast(self.ui.t("keepalive.invalid"), "warning")
             self._refresh_views()
             return
+        if value == self.settings.keepalive_size:
+            self._refresh_views()
+            return
         self.settings.keepalive_size = value
         self.controller.set_keepalive_size(value)
         self._save()
@@ -439,6 +441,9 @@ class GhostWireApp(ctk.CTk):
             value = 0
         if not 1 <= value <= 3600:
             self.show_toast(self.ui.t("auto.invalid"), "warning")
+            self._refresh_views()
+            return
+        if value == self.settings.auto_shutdown_seconds:
             self._refresh_views()
             return
         self.settings.auto_shutdown_seconds = value

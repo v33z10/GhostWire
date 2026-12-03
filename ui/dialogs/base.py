@@ -29,6 +29,7 @@ class BaseDialog(ctk.CTkToplevel):
         self.ui: Ui = app.ui
         self._width = width
         self._height = height
+        self._closing = False
 
         self.title(title)
         self.resizable(False, False)
@@ -72,10 +73,26 @@ class BaseDialog(ctk.CTkToplevel):
         self.close()
 
     def close(self) -> None:
+        if self._closing:
+            return
+        self._closing = True
         try:
             self.grab_release()
         except Exception:
             pass
+        try:
+            self.withdraw()
+        except Exception:
+            pass
+        # CustomTkinter buttons schedule short click/hover animations; destroying
+        # the window in the same callback makes those animations hit dead
+        # widgets. Withdraw first and destroy a moment later.
+        try:
+            self.after(200, self._finalize_destroy)
+        except Exception:  # pragma: no cover
+            self._finalize_destroy()
+
+    def _finalize_destroy(self) -> None:
         try:
             self.destroy()
         except Exception:

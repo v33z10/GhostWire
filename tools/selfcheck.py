@@ -604,101 +604,6 @@ def test_real_driver() -> None:
         process_module.is_admin, process_module.pids_for_processes, process_module.ports_for_pids = original
 
 
-def test_process_batch() -> None:
-    """Batch path: thousands of packets, fast deactivate with drain."""
-    print("process batch")
-    import queue as queue_module
-    import types
-
-    fake_module = types.ModuleType("pydivert")
-    sent: list[FakePacket] = []
-    received: queue_module.Queue = queue_module.Queue()
-    opened: list[str] = []
-
-    class BatchHandle:
-        def __init__(self, filter_spec: str) -> None:
-            self.filter = filter_spec
-            self.closed = False
-            self.is_open = False
-
-        def open(self):
-            self.is_open = True
-            opened.append(self.filter)
-            return self
-
-        def set_param(self, _name, _value) -> None:  # noqa: ANN001
-            return None
-
-        def recv_batch(self, count: int, timeout: float | None = None):
-            packets = []
-            try:
-                packets.append(received.get(timeout=timeout if count else 0))
-            except queue_module.Empty:
-                return []
-            while len(packets) < count:
-                try:
-                    packets.append(received.get_nowait())
-                except queue_module.Empty:
-                    break
-            return packets
-
-        def send_batch(self, packets, recalculate_checksum=False) -> None:  # noqa: ANN001
-            sent.extend(packets)
-
-        def send(self, packet, recalculate_checksum=False) -> None:  # noqa: ANN001
-            sent.append(packet)
-
-        def close(self) -> None:
-            self.closed = True
-            self.is_open = False
-
-    fake_module.WinDivert = BatchHandle
-    sys.modules["pydivert"] = fake_module
-
-    import core.network.process_module as process_module
-
-    original = (
-        process_module.is_admin,
-        process_module.pids_for_processes,
-        process_module.ports_for_pids,
-    )
-    process_module.is_admin = lambda: True
-    process_module.pids_for_processes = lambda names: {4242}
-    process_module.ports_for_pids = lambda pids: {5000}
-
-    module = process_module.ProcessUdpNetworkModule(["fake-game.exe"])
-    try:
-        module.set_keepalive_size(None)
-        module.set_mode(Mode.FREEZE)
-        module.activate(Mode.FREEZE)
-        check("batch handle opened", bool(opened))
-
-        total = 4000
-        expected_held = 0
-        for index in range(total):
-            inbound = (index % 2) == 0
-            payload = b"x" * (40 + (index % 8))
-            if inbound:
-                expected_held += 1
-            received.put(FakePacket(inbound, 40000 if inbound else 5000, 5000 if inbound else 53640, payload))
-
-        deadline = time.time() + 6.0
-        while time.time() < deadline and module.packets_seen < total:
-            time.sleep(0.02)
-        check("batch processed all", module.packets_seen == total, str(module.packets_seen))
-        check("batch held inbound", module.packets_held == expected_held, str(module.packets_held))
-        check("batch passed outbound", len(sent) == total - expected_held, str(len(sent)))
-
-        started = time.monotonic()
-        module.deactivate()
-        elapsed = time.monotonic() - started
-        check("batch deactivate is fast", elapsed < 1.0, f"{elapsed:.2f}s")
-    finally:
-        module.deactivate()
-        process_module.is_admin, process_module.pids_for_processes, process_module.ports_for_pids = original
-        sys.modules.pop("pydivert", None)
-
-
 EMOJI_RE = re.compile(
     "[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF\U0000FE0F\U00002B00-\U00002BFF]"
 )
@@ -842,7 +747,6 @@ def main() -> int:
     test_udp_table()
     test_process_module()
     test_process_loop()
-    test_process_batch()
     test_real_driver()
     test_no_emoji()
     if args.ui:

@@ -14,9 +14,11 @@ How it works:
    * ``Teleport`` - outbound packets are dropped (the server stops receiving
      your input, you appear frozen to everyone else).
 
-4. Packets containing a configured keep-alive byte pattern are always passed.
-5. A monitor thread refreshes the endpoint list; when the game opens new
-   sockets the handle is reopened with the updated filter.
+4. Packets up to the configured Keep-Alive payload size are always passed.
+5. A monitor thread refreshes the endpoint list; the handle is reopened only
+   when the game moves to a completely different set of ports.
+6. On deactivation the reader keeps forwarding briefly before the handle is
+   closed, so queued packets are returned instead of discarded.
 
 WinDivert installs a kernel driver, so the process must run elevated.
 """
@@ -46,8 +48,7 @@ __all__ = [
 DEFAULT_PROCESSES = ("RobloxPlayerBeta.exe", "Windows10Universal.exe")
 DEFAULT_PROCESS = DEFAULT_PROCESSES[0]
 _MAX_FILTER_PORTS = 48
-_BATCH_SIZE = 64
-_DRAIN_SECONDS = 0.12
+_DRAIN_SECONDS = 0.35
 
 
 def build_udp_filter(ports: Iterable[int]) -> str:
@@ -207,7 +208,6 @@ class ProcessUdpNetworkModule(NetworkModule):
             except Exception as exc:  # noqa: BLE001 - driver/permission failures
                 raise NetworkError(f"cannot open WinDivert: {exc}", code="driver") from exc
 
-            self._configure_queue(handle)
             self._handle = handle
             self._packets_held = 0
             self._packets_seen = 0
@@ -297,7 +297,6 @@ class ProcessUdpNetworkModule(NetworkModule):
                 self._last_error = f"cannot reopen WinDivert: {exc}"
                 LOG.exception("cannot reopen WinDivert handle")
                 return None
-            self._configure_queue(self._handle)
             LOG.info("WinDivert handle opened with filter: %s", spec)
             return self._handle
 
@@ -307,7 +306,7 @@ class ProcessUdpNetworkModule(NetworkModule):
             if handle is None:
                 break
             try:
-                packets = self._recv_batch(handle)
+                packet = handle.recv()
             except Exception as exc:  # noqa: BLE001 - handle closed on purpose
                 with self._lock:
                     self._handle = None
@@ -322,10 +321,8 @@ class ProcessUdpNetworkModule(NetworkModule):
                 LOG.warning("WinDivert receive failed: %s", exc)
                 break
 
-            if not packets:
-                continue
             try:
-                self._process_batch(handle, packets)
+                self._process(handle, packet)
             except Exception:  # noqa: BLE001 - never kill the worker
                 LOG.exception("packet handling failed")
 
@@ -334,62 +331,6 @@ class ProcessUdpNetworkModule(NetworkModule):
             handle, self._handle = self._handle, None
         if handle is not None:
             self._close_handle(handle)
-
-    @staticmethod
-    def _configure_queue(handle: Any) -> None:
-        """Give the driver a deep queue so bursts are not dropped."""
-        try:
-            from pydivert import Param  # noqa: PLC0415
-
-            handle.set_param(Param.QUEUE_LEN, 8192)
-            handle.set_param(Param.QUEUE_TIME, 2048)
-            handle.set_param(Param.QUEUE_SIZE, 16 * 1024 * 1024)
-        except Exception:  # noqa: BLE001 - older drivers keep defaults
-            LOG.debug("WinDivert queue parameters unsupported", exc_info=True)
-
-    @staticmethod
-    def _recv_batch(handle: Any) -> list[Any]:
-        try:
-            batch = getattr(handle, "recv_batch", None)
-            if callable(batch):
-                return list(batch(_BATCH_SIZE, timeout=0.05))
-        except TypeError:  # pragma: no cover - older pydivert signature
-            return [handle.recv()]
-        return [handle.recv()]
-
-    @staticmethod
-    def _send_batch(handle: Any, packets: list[Any]) -> None:
-        batch = getattr(handle, "send_batch", None)
-        if callable(batch):
-            try:
-                batch(packets, recalculate_checksum=False)
-                return
-            except TypeError:  # pragma: no cover - older pydivert signature
-                pass
-        for packet in packets:
-            try:
-                handle.send(packet, recalculate_checksum=False)
-            except TypeError:  # pragma: no cover - older pydivert signature
-                handle.send(packet)
-            except Exception:  # noqa: BLE001 - packet may already be gone
-                LOG.debug("failed to re-inject a packet", exc_info=True)
-
-    def _process_batch(self, handle: Any, packets: list[Any]) -> None:
-        forward: list[Any] = []
-        for packet in packets:
-            self._packets_seen += 1
-            payload = bytes(getattr(packet, "payload", b"") or b"")
-            if payload and self._is_keepalive(payload):
-                self._keepalive_passed += 1
-                self._on_keepalive(packet, handle)
-                forward.append(packet)
-                continue
-            if self._should_hold(packet):
-                self._packets_held += 1
-                continue
-            forward.append(packet)
-        if forward:
-            self._send_batch(handle, forward)
 
     def _process(self, handle: Any, packet: Any) -> None:
         self._packets_seen += 1

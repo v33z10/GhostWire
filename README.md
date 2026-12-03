@@ -44,7 +44,7 @@ The window is about 420x420, dark with an orange accent and an orange ghost mark
 4. Every matching packet is re-injected except the held direction:
    - `Freeze` drops inbound packets: your client stops receiving server updates, so opponents freeze on your screen while your input still reaches the server.
    - `Teleport` drops outbound packets: the server stops receiving your input, so you appear frozen to other players while you still see them.
-5. Packets are read in batches, re-injected without checksum recalculation, and the WinDivert queue is raised to 8192 packets / 2048 ms so bursts are not dropped. A monitor thread refreshes the port list every two seconds and reopens the handle only when the game moves to a completely different port set.
+5. Packets are read and re-injected one by one through the stable pydivert path. A monitor thread refreshes the port list every two seconds and reopens the handle only when the game moves to a completely different port set.
 6. Payloads of the configured Keep-Alive size are always forwarded.
 
 The filter never matches the whole machine, so unrelated UDP traffic is untouched. The default targets are `RobloxPlayerBeta.exe` and `Windows10Universal.exe` (the Microsoft Store build); pick any other process with **Detect**.
@@ -210,7 +210,7 @@ For isolated runs set `GHOSTWIRE_CONFIG` to a temp path and `GHOSTWIRE_NO_ELEVAT
 | Hotkeys do nothing in game | The game runs elevated; start GhostWire elevated too |
 | Hold has no visible effect | Hold for 3-10 seconds; the game may resynchronise quickly after release |
 | Antivirus complains | PyInstaller executables and pynput hooks are often flagged; add an exclusion |
-| After Stop the game catches up for 1-5 s | The server sends the backlog the hold accumulated. GhostWire now flushes the driver queue in ~120 ms; the remaining pause is Roblox reconciliation. Keep holds to 3-10 s. |
+| After Stop the game catches up for 1-5 s | The server's reliable channel resends what was dropped. GhostWire flushes its queue on stop, but the remaining pause is Roblox reconciliation; keep holds to 3-10 s. |
 | No sound | Check the path with the preview button; install `ffmpeg` for M4A |
 
 ## Scope
@@ -265,7 +265,7 @@ GhostWire changes traffic only through the backend you enable and only for the c
 4. Каждый подходящий пакет возвращается в стек, кроме удерживаемого направления:
    - `Freeze` отбрасывает входящие: клиент не получает обновления сервера, соперники замирают у вас на экране, а ваш ввод продолжает доходить.
    - `Teleport` отбрасывает исходящие: сервер не получает ввод, для других вы замираете, но их движение видите.
-5. Пакеты читаются батчами и возвращаются без пересчёта контрольных сумм, а очередь WinDivert поднята до 8192 пакетов / 2048 мс, чтобы всплески не терялись. Поток-монитор раз в две секунды обновляет порты и переоткрывает handle только при полной смене набора портов.
+5. Пакеты читаются и возвращаются по одному через стабильный путь pydivert. Поток-монитор раз в две секунды обновляет порты и переоткрывает handle только при полной смене набора портов.
 6. Пакеты указанного размера Keep-Alive всегда проходят.
 
 Фильтр никогда не покрывает весь компьютер, поэтому посторонний UDP-трафик не затрагивается. По умолчанию это `RobloxPlayerBeta.exe` и `Windows10Universal.exe` (версия из Microsoft Store); любой другой процесс выбирается кнопкой **Найти**.
@@ -429,7 +429,7 @@ python tools/build_icons.py --sheet       # пересобрать иконки
 | Хоткеи не работают в игре | Игра запущена от администратора; запустите GhostWire так же |
 | Удержание незаметно | Держите 3-10 секунд; игра может быстро синхронизироваться после отпускания |
 | Антивирус ругается | Сборки PyInstaller и хуки pynput часто попадают под эвристику; добавьте исключение |
-| После остановки игра догоняет 1-5 с | Сервер досылает накопленное за удержание. GhostWire теперь опустошает очередь драйвера за ~120 мс; оставшаяся пауза - синхронизация Roblox. Держите удержание 3-10 с. |
+| После остановки игра догоняет 1-5 с | Надёжный канал сервера досылает отброшенное. GhostWire опустошает свою очередь при остановке, но оставшаяся пауза - синхронизация Roblox; держите удержание 3-10 с. |
 | Нет звука | Проверьте путь кнопкой прослушивания; для M4A установите `ffmpeg` |
 
 ## Область применения

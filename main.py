@@ -7,6 +7,7 @@ Run with::
 
 from __future__ import annotations
 
+import faulthandler
 import logging
 import sys
 from logging.handlers import RotatingFileHandler
@@ -29,6 +30,8 @@ def _configure_logging() -> None:
     try:
         directory = log_dir()
         directory.mkdir(parents=True, exist_ok=True)
+        crash_stream = open(directory / "crash.log", "a", encoding="utf-8")  # noqa: SIM115
+        faulthandler.enable(file=crash_stream, all_threads=True)
         file_handler = RotatingFileHandler(
             directory / "ghostwire.log",
             maxBytes=1_000_000,

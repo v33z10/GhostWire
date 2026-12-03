@@ -23,7 +23,7 @@ from hotkeys.model import canonical, ordered_tokens, parse_combo
 from locales import I18n, LOCALES_DIR
 from ui.dialogs import AdminDialog, HotkeyDialog, ProcessPickerDialog
 from ui.icons import IconManager
-from ui.theme import SIZE_DISPLAY, SIZE_SMALL, SIZE_TINY, Theme
+from ui.theme import SIZE_SMALL, SIZE_TINY, Theme
 from ui.views import DashboardView, SettingsView
 from ui.widgets import IconButton, Toast, Ui, add_tooltip
 
@@ -45,7 +45,7 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.2.1"
+    VERSION = "1.2.2"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
@@ -214,7 +214,7 @@ class GhostWireApp(ctk.CTk):
         self._mini_status = ctk.CTkLabel(
             bar,
             text="",
-            font=ui.theme.font(SIZE_DISPLAY - 8, "bold", display=True),
+            font=ui.theme.font(16, "bold", display=True),
             text_color=ui.color("text"),
             anchor="w",
         )

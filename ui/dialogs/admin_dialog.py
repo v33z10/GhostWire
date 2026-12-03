@@ -53,6 +53,7 @@ class AdminDialog(BaseDialog):
             font=ui.theme.font(SIZE_SMALL, "bold"),
             command=self._elevate,
         ).grid(row=0, column=2, sticky="e")
+        self.fit_to_content()
 
     def _elevate(self) -> None:
         self.close()

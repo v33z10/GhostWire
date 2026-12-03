@@ -35,7 +35,7 @@ class BaseDialog(ctk.CTkToplevel):
         self.transient(master)
         self.configure(fg_color=app.ui.color("surface"))
         self.protocol("WM_DELETE_WINDOW", self.close)
-        self.bind("<Escape>", lambda _event: self.close())
+        self.bind("<Escape>", self._on_escape)
         self.after(10, self._center)
         self.after(90, self._grab)
         self.grid_columnconfigure(0, weight=1)
@@ -68,6 +68,9 @@ class BaseDialog(ctk.CTkToplevel):
             ).grid(row=1, column=1, sticky="w", pady=(3, 0))
         return header
 
+    def _on_escape(self, _event=None) -> None:
+        self.close()
+
     def close(self) -> None:
         try:
             self.grab_release()
@@ -76,6 +79,15 @@ class BaseDialog(ctk.CTkToplevel):
         try:
             self.destroy()
         except Exception:
+            pass
+
+    def fit_to_content(self, min_height: int = 140) -> None:
+        """Shrink the dialog to its actual content instead of fixed padding."""
+        try:
+            self.update_idletasks()
+            self._height = max(min_height, self.winfo_reqheight())
+            self._center()
+        except Exception:  # pragma: no cover
             pass
 
     # -------------------------------------------------------------- internals

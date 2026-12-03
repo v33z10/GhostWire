@@ -720,17 +720,17 @@ def build_app_icon() -> None:
     draw.rounded_rectangle(
         [pad, pad, canvas - pad, canvas - pad],
         radius=int(canvas * 0.22),
-        fill="#0E1116",
+        fill="#0B0D10",
     )
     # Decorative wire arc behind the mark.
     draw.arc(
         [int(canvas * 0.24), int(canvas * 0.24), int(canvas * 0.76), int(canvas * 0.76)],
         start=200,
         end=340,
-        fill="#1F2A36",
+        fill="#3A2412",
         width=int(canvas * 0.02),
     )
-    glyph = render(_logo(), "#5FE3C0", canvas)
+    glyph = render(_logo(), "#FF8A3D", canvas)
     img.alpha_composite(glyph)
     icon = img.resize((base, base), Image.LANCZOS)
     DOCS.mkdir(parents=True, exist_ok=True)

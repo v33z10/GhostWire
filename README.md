@@ -2,7 +2,7 @@
 
 A compact, always-on-top panel for holding game traffic on demand. GhostWire resolves the target process, collects its UDP sockets, and filters only those through WinDivert, so the two hold modes affect the game and nothing else on the machine.
 
-The window is 440x460, dark with an orange accent, and collapses into a 440x76 mini bar while you play.
+The window is about 440x470, dark with an orange accent, and collapses into a 440x76 mini bar while you play.
 
 ## Screenshots
 
@@ -218,7 +218,7 @@ GhostWire changes traffic only through the backend you enable and only for the c
 
 Компактная панель поверх игры для удержания трафика по команде. GhostWire находит целевой процесс, собирает его UDP-сокеты и фильтрует только их через WinDivert, поэтому режимы действуют на игру и ни на что больше.
 
-Окно 440x460, тёмное с оранжевым акцентом, сворачивается в полосу 440x76.
+Окно примерно 440x470, тёмное с оранжевым акцентом, сворачивается в полосу 440x76.
 
 ## Скриншоты
 

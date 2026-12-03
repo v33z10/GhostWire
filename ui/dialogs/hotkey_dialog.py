@@ -126,6 +126,7 @@ class HotkeyDialog(BaseDialog):
         self._save_button.grid(row=0, column=3, sticky="e")
 
         self._render()
+        self.fit_to_content()
         self._start_recorder()
         self.after(120, self._focus)
 

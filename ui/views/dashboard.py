@@ -92,7 +92,7 @@ class DashboardView(ctk.CTkFrame):
         self.timer_label = ctk.CTkLabel(
             body,
             text="",
-            font=ui.theme.font(SIZE_SMALL, mono=True),
+            font=ui.theme.font(16, "bold", mono=True),
             text_color=ui.color("accent"),
             anchor="e",
         )

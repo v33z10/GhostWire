@@ -1,0 +1,209 @@
+{
+  "app": {
+    "title": "GhostWire",
+    "tagline": "Управление трафиком",
+    "version_label": "Версия {version}"
+  },
+  "nav": {
+    "control": "Управление",
+    "settings": "Настройки"
+  },
+  "status": {
+    "idle": "ОЖИДАНИЕ",
+    "active": "АКТИВНО",
+    "starting": "ЗАПУСК",
+    "stopping": "ОСТАНОВКА",
+    "idle_hint": "Трафик проходит в обычном режиме",
+    "active_hint": "Удерживается режимом {mode}",
+    "error_hint": "Ошибка модуля — смотрите журнал"
+  },
+  "mode": {
+    "label": "Режим",
+    "freeze": "Freeze",
+    "teleport": "Teleport",
+    "freeze_hint": "Соперники замирают для вас, но вас видят движущимся",
+    "teleport_hint": "Для остальных вы выглядите застывшим"
+  },
+  "action": {
+    "start": "Запустить",
+    "stop": "Остановить",
+    "stop_hint": "Вернуть трафик",
+    "start_hint": "Удержать трафик",
+    "hotkey_hint": "{combo}"
+  },
+  "timer": {
+    "remaining": "Авто-стоп через {time}",
+    "disabled": "Авто-выключение выключено"
+  },
+  "quick": {
+    "title": "Быстрые настройки",
+    "keepalive": "Keep-Alive",
+    "auto": "Авто-выключение",
+    "hotkey": "Горячая клавиша",
+    "topmost": "Поверх окон",
+    "sounds": "Звуки",
+    "on": "Вкл",
+    "off": "Выкл"
+  },
+  "keepalive": {
+    "title": "Keep-Alive",
+    "description": "Пропускает выбранные байтовые шаблоны мимо фильтра, чтобы игра не разорвала соединение, приняв его за плохое.",
+    "enabled": "Включить Keep-Alive",
+    "enabled_hint": "Нужен для сессий дольше 10–15 секунд",
+    "bytes": "Байтовые шаблоны",
+    "configure": "Настроить байты",
+    "empty": "Шаблонов пока нет",
+    "add": "Добавить шаблон",
+    "placeholder": "0x1F 0x2B A0",
+    "invalid": "Укажите байты в hex, например 0x1F 0x2B A0",
+    "delete": "Удалить",
+    "count": "{count} шаблонов",
+    "saved": "Шаблоны Keep-Alive сохранены",
+    "dialog_title": "Байты Keep-Alive"
+  },
+  "auto": {
+    "title": "Авто-выключение",
+    "enable": "Включить",
+    "seconds": "Секунды",
+    "invalid": "Введите целое число от 1 до 3600",
+    "remaining": "Авто-стоп через {time}",
+    "done": "Авто-выключение выполнено"
+  },
+  "hotkey": {
+    "title": "Горячая клавиша",
+    "enabled": "Включить хоткей",
+    "record": "Записать сочетание",
+    "change": "Изменить",
+    "reset": "Сбросить",
+    "none": "Не задана",
+    "strict": "Строгий режим",
+    "strict_hint": "Хоткей сработает только после отпускания всех остальных клавиш",
+    "strict_on": "Строгий",
+    "strict_off": "Свободный",
+    "dialog_title": "Запись хоткея",
+    "dialog_hint": "Нажмите сочетание. Клавиши мыши поддерживаются.",
+    "dialog_waiting": "Ожидание ввода",
+    "dialog_save": "Сохранить",
+    "dialog_cancel": "Отмена",
+    "dialog_clear": "Очистить",
+    "dialog_captured": "Записано",
+    "dialog_need_key": "Добавьте клавишу к модификаторам",
+    "unavailable": "Глобальные хоткеи недоступны: {error}",
+    "set": "Хоткей назначен: {combo}",
+    "cleared": "Хоткей сброшен",
+    "keys": {
+      "ctrl": "Ctrl",
+      "alt": "Alt",
+      "shift": "Shift",
+      "win": "Win",
+      "space": "Пробел",
+      "enter": "Enter",
+      "esc": "Esc",
+      "tab": "Tab",
+      "backspace": "Backspace",
+      "delete": "Delete",
+      "insert": "Insert",
+      "home": "Home",
+      "end": "End",
+      "pageup": "Page Up",
+      "pagedown": "Page Down",
+      "up": "Вверх",
+      "down": "Вниз",
+      "left": "Влево",
+      "right": "Вправо",
+      "printscreen": "Print Screen",
+      "pause": "Pause",
+      "capslock": "Caps Lock"
+    },
+    "mouse": {
+      "left": "ЛКМ",
+      "right": "ПКМ",
+      "middle": "Средняя",
+      "x1": "Мышь 4",
+      "x2": "Мышь 5"
+    }
+  },
+  "topmost": {
+    "title": "Поверх всех окон",
+    "hint": "Держать окно над игрой"
+  },
+  "sounds": {
+    "title": "Звуковые уведомления",
+    "activation": "Активация",
+    "deactivation": "Деактивация",
+    "enable_activation": "Звук включения",
+    "enable_deactivation": "Звук выключения",
+    "preview": "Прослушать",
+    "choose": "Выбрать файл",
+    "reset": "По умолчанию",
+    "default_label": "Стандартный звук Windows",
+    "filetypes": "Аудио",
+    "not_found": "Файл звука не найден: {path}",
+    "failed": "Не удалось воспроизвести файл: {path}",
+    "unsupported": "Формат не поддерживается микшером"
+  },
+  "settings": {
+    "title": "Настройки",
+    "subtitle": "Всё хранится в config.json рядом с приложением.",
+    "appearance": "Внешний вид",
+    "language": "Язык",
+    "theme": "Тема",
+    "theme_dark": "Тёмная",
+    "theme_light": "Светлая",
+    "notifications": "Уведомления",
+    "keepalive": "Keep-Alive",
+    "hotkeys": "Горячие клавиши",
+    "network": "Сеть",
+    "network_module": "Активный модуль",
+    "network_note": "Встроенный модуль только имитирует состояние. Реализуйте NetworkModule.activate() / deactivate() под свою игру и выберите модуль в config.json.",
+    "network_status": "Статус",
+    "about": "О программе",
+    "about_body": "GhostWire — модульная среда управления трафиком. Интерфейс, хоткеи, звук и конфигурация готовы; пакетный слой поставляется как заменяемый модуль.",
+    "saved": "Настройки сохранены",
+    "interface_sound": "Звуки интерфейса"
+  },
+  "lang": {
+    "en": "English",
+    "ru": "Русский",
+    "short_en": "EN",
+    "short_ru": "RU"
+  },
+  "theme": {
+    "dark": "Тёмная",
+    "light": "Светлая",
+    "toggle_dark": "Переключить на светлую тему",
+    "toggle_light": "Переключить на тёмную тему"
+  },
+  "common": {
+    "save": "Сохранить",
+    "cancel": "Отмена",
+    "close": "Закрыть",
+    "add": "Добавить",
+    "remove": "Удалить",
+    "browse": "Обзор",
+    "on": "Вкл",
+    "off": "Выкл",
+    "enabled": "Включено",
+    "disabled": "Выключено",
+    "error": "Ошибка",
+    "warning": "Предупреждение",
+    "ok": "ОК",
+    "none": "Нет"
+  },
+  "toast": {
+    "activated": "Трафик удерживается ({mode})",
+    "deactivated": "Трафик восстановлен",
+    "auto_stopped": "Авто-выключение выполнено",
+    "settings_saved": "Настройки сохранены"
+  },
+  "error": {
+    "title": "Что-то пошло не так",
+    "network": "Сетевой модуль вернул ошибку: {error}",
+    "hotkey": "Слушатель хоткеев упал: {error}",
+    "config": "Не удалось сохранить конфигурацию: {error}",
+    "unexpected": "Непредвиденная ошибка: {error}"
+  },
+  "tooltip": {
+    "info": "Подробнее"
+  }
+}

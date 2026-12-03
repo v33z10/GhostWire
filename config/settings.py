@@ -1,0 +1,158 @@
+"""Typed application settings with defensive (de)serialisation."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from .paths import default_activation_sound, default_deactivation_sound
+
+VALID_LANGUAGES = ("en", "ru")
+VALID_THEMES = ("dark", "light")
+VALID_MODES = ("freeze", "teleport")
+VALID_MODULES = ("null", "pydivert")
+
+_GEOMETRY_RE = re.compile(r"^\d{2,5}x\d{2,5}([+-]\d{1,5}){2}$")
+
+MAX_KEEPALIVE_PATTERNS = 64
+MAX_PATTERN_LENGTH = 256
+
+
+def _as_bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return default
+
+
+def _as_int(value: Any, default: int, minimum: int, maximum: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, number))
+
+
+def _as_choice(value: Any, allowed: tuple[str, ...], default: str) -> str:
+    if isinstance(value, str) and value in allowed:
+        return value
+    return default
+
+
+def _as_text(value: Any, default: str = "", limit: int = 1024) -> str:
+    if not isinstance(value, str):
+        return default
+    return value[:limit]
+
+
+def _as_patterns(value: Any, default: list[str]) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return list(default)
+    patterns: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        text = item.strip()[:MAX_PATTERN_LENGTH]
+        if text:
+            patterns.append(text)
+        if len(patterns) >= MAX_KEEPALIVE_PATTERNS:
+            break
+    return patterns
+
+
+@dataclass
+class Settings:
+    """Everything GhostWire persists between runs."""
+
+    language: str = "en"
+    theme: str = "dark"
+    mode: str = "freeze"
+
+    keepalive_enabled: bool = False
+    keepalive_bytes: list[str] = field(default_factory=lambda: ["0x1F 0x2B", "0x04 0x00"])
+
+    auto_shutdown_enabled: bool = False
+    auto_shutdown_seconds: int = 15
+
+    hotkey_enabled: bool = True
+    hotkey: str = "ctrl+shift+g"
+    strict_hotkey: bool = True
+
+    always_on_top: bool = True
+
+    sound_activation_enabled: bool = True
+    sound_activation_path: str = field(default_factory=default_activation_sound)
+    sound_deactivation_enabled: bool = True
+    sound_deactivation_path: str = field(default_factory=default_deactivation_sound)
+
+    network_module: str = "null"
+    window_geometry: str = ""
+
+    # ------------------------------------------------------------------ I/O
+    def to_dict(self) -> dict[str, Any]:
+        return {item.name: getattr(self, item.name) for item in fields(self)}
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "Settings":
+        defaults = cls()
+        if not isinstance(data, dict):
+            return defaults
+
+        settings = cls(
+            language=_as_choice(data.get("language"), VALID_LANGUAGES, defaults.language),
+            theme=_as_choice(data.get("theme"), VALID_THEMES, defaults.theme),
+            mode=_as_choice(data.get("mode"), VALID_MODES, defaults.mode),
+            keepalive_enabled=_as_bool(data.get("keepalive_enabled"), defaults.keepalive_enabled),
+            keepalive_bytes=_as_patterns(data.get("keepalive_bytes"), defaults.keepalive_bytes),
+            auto_shutdown_enabled=_as_bool(
+                data.get("auto_shutdown_enabled"), defaults.auto_shutdown_enabled
+            ),
+            auto_shutdown_seconds=_as_int(
+                data.get("auto_shutdown_seconds"), defaults.auto_shutdown_seconds, 1, 3600
+            ),
+            hotkey_enabled=_as_bool(data.get("hotkey_enabled"), defaults.hotkey_enabled),
+            hotkey=_as_text(data.get("hotkey"), defaults.hotkey, 128),
+            strict_hotkey=_as_bool(data.get("strict_hotkey"), defaults.strict_hotkey),
+            always_on_top=_as_bool(data.get("always_on_top"), defaults.always_on_top),
+            sound_activation_enabled=_as_bool(
+                data.get("sound_activation_enabled"), defaults.sound_activation_enabled
+            ),
+            sound_activation_path=_as_text(
+                data.get("sound_activation_path"), defaults.sound_activation_path, 4096
+            ),
+            sound_deactivation_enabled=_as_bool(
+                data.get("sound_deactivation_enabled"), defaults.sound_deactivation_enabled
+            ),
+            sound_deactivation_path=_as_text(
+                data.get("sound_deactivation_path"), defaults.sound_deactivation_path, 4096
+            ),
+            network_module=_as_choice(data.get("network_module"), VALID_MODULES, defaults.network_module),
+            window_geometry=_as_text(data.get("window_geometry"), "", 64),
+        )
+        if settings.window_geometry and not _GEOMETRY_RE.match(settings.window_geometry):
+            settings.window_geometry = ""
+        return settings
+
+    def copy(self) -> "Settings":
+        clone = Settings.from_dict(self.to_dict())
+        clone.keepalive_bytes = list(self.keepalive_bytes)
+        return clone
+
+    # -------------------------------------------------------------- helpers
+    def sound_for(self, kind: str) -> tuple[bool, str]:
+        """Return ``(enabled, path)`` for ``"activation"`` or ``"deactivation"``."""
+        if kind == "activation":
+            return self.sound_activation_enabled, self.sound_activation_path
+        return self.sound_deactivation_enabled, self.sound_deactivation_path
+
+    def resolved_sound(self, kind: str) -> Path | None:
+        enabled, raw = self.sound_for(kind)
+        if not enabled or not raw:
+            return None
+        path = Path(raw)
+        return path if path.is_file() else None

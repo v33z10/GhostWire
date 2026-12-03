@@ -1,0 +1,6 @@
+customtkinter>=5.2.2
+darkdetect>=0.8.0
+pillow>=10.0.0
+pynput>=1.7.6
+pygame-ce>=2.5.0
+pydivert>=2.1.0

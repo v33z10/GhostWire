@@ -1,0 +1,22 @@
+{
+  "language": "en",
+  "theme": "dark",
+  "mode": "freeze",
+  "keepalive_enabled": false,
+  "keepalive_bytes": [
+    "0x1F 0x2B",
+    "0x04 0x00"
+  ],
+  "auto_shutdown_enabled": false,
+  "auto_shutdown_seconds": 15,
+  "hotkey_enabled": true,
+  "hotkey": "ctrl+shift+g",
+  "strict_hotkey": true,
+  "always_on_top": true,
+  "sound_activation_enabled": true,
+  "sound_activation_path": "C:\\WINDOWS\\Media\\Windows Notify System Generic.wav",
+  "sound_deactivation_enabled": true,
+  "sound_deactivation_path": "C:\\WINDOWS\\Media\\Windows Ding.wav",
+  "network_module": "null",
+  "window_geometry": ""
+}

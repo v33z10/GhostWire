@@ -1,0 +1,83 @@
+"""GhostWire entry point.
+
+Run with::
+
+    python main.py
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+from config.paths import app_dir
+
+LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
+
+
+def _configure_logging() -> None:
+    root = logging.getLogger()
+    if root.handlers:
+        return
+    root.setLevel(logging.INFO)
+    formatter = logging.Formatter(LOG_FORMAT)
+
+    stream = logging.StreamHandler(sys.stderr)
+    stream.setFormatter(formatter)
+    root.addHandler(stream)
+
+    try:
+        log_dir = Path(app_dir()) / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            log_dir / "ghostwire.log",
+            maxBytes=1_000_000,
+            backupCount=3,
+            encoding="utf-8",
+        )
+        file_handler.setFormatter(formatter)
+        root.addHandler(file_handler)
+    except OSError:  # read-only installation directory
+        pass
+
+
+def main() -> int:
+    _configure_logging()
+    log = logging.getLogger("ghostwire")
+
+    try:
+        from ui.app import GhostWireApp
+    except Exception:  # noqa: BLE001 - dependency problems must be explained, not dumped
+        log.exception("GhostWire could not import its interface")
+        print(
+            "GhostWire failed to start. Install the dependencies first:\n"
+            "    pip install -r requirements.txt",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        app = GhostWireApp()
+    except Exception:  # noqa: BLE001
+        log.exception("GhostWire failed to create the main window")
+        return 1
+
+    log.info(
+        "GhostWire %s started (app dir: %s, config: %s)",
+        app.VERSION,
+        app_dir(),
+        app_dir() / "config.json",
+    )
+
+    def report_exception(exc_type, exc_value, exc_traceback) -> None:  # noqa: ANN001
+        log.error("unhandled UI exception", exc_info=(exc_type, exc_value, exc_traceback))
+
+    app.report_callback_exception = report_exception  # type: ignore[method-assign]
+    app.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

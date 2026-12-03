@@ -1,0 +1,209 @@
+{
+  "app": {
+    "title": "GhostWire",
+    "tagline": "Traffic control",
+    "version_label": "Version {version}"
+  },
+  "nav": {
+    "control": "Control",
+    "settings": "Settings"
+  },
+  "status": {
+    "idle": "IDLE",
+    "active": "ACTIVE",
+    "starting": "STARTING",
+    "stopping": "STOPPING",
+    "idle_hint": "Traffic is flowing normally",
+    "active_hint": "Held by {mode}",
+    "error_hint": "Module error — check the log"
+  },
+  "mode": {
+    "label": "Mode",
+    "freeze": "Freeze",
+    "teleport": "Teleport",
+    "freeze_hint": "Opponents freeze for you; they still see you move",
+    "teleport_hint": "You appear frozen to everyone else"
+  },
+  "action": {
+    "start": "Start",
+    "stop": "Stop",
+    "stop_hint": "Release traffic",
+    "start_hint": "Hold traffic",
+    "hotkey_hint": "{combo}"
+  },
+  "timer": {
+    "remaining": "Auto-stop in {time}",
+    "disabled": "Auto-shutdown off"
+  },
+  "quick": {
+    "title": "Quick settings",
+    "keepalive": "Keep-Alive",
+    "auto": "Auto-shutdown",
+    "hotkey": "Hotkey",
+    "topmost": "Always on top",
+    "sounds": "Sounds",
+    "on": "On",
+    "off": "Off"
+  },
+  "keepalive": {
+    "title": "Keep-Alive",
+    "description": "Lets selected byte patterns pass the filter, so the game keeps the session alive instead of dropping it as a bad connection.",
+    "enabled": "Enable Keep-Alive",
+    "enabled_hint": "Required for sessions longer than 10–15 seconds",
+    "bytes": "Byte patterns",
+    "configure": "Configure bytes",
+    "empty": "No patterns yet",
+    "add": "Add pattern",
+    "placeholder": "0x1F 0x2B A0",
+    "invalid": "Use hex bytes, for example 0x1F 0x2B A0",
+    "delete": "Remove",
+    "count": "{count} patterns",
+    "saved": "Keep-Alive patterns saved",
+    "dialog_title": "Keep-Alive bytes"
+  },
+  "auto": {
+    "title": "Auto-shutdown",
+    "enable": "Enable",
+    "seconds": "Seconds",
+    "invalid": "Enter a whole number from 1 to 3600",
+    "remaining": "Auto-stop in {time}",
+    "done": "Auto-shutdown completed"
+  },
+  "hotkey": {
+    "title": "Hotkey",
+    "enabled": "Enable hotkey",
+    "record": "Record shortcut",
+    "change": "Change",
+    "reset": "Reset",
+    "none": "Not set",
+    "strict": "Strict mode",
+    "strict_hint": "Release every other key before the shortcut is allowed to fire",
+    "strict_on": "Strict",
+    "strict_off": "Loose",
+    "dialog_title": "Record hotkey",
+    "dialog_hint": "Press a combination. Mouse buttons are supported.",
+    "dialog_waiting": "Waiting for input",
+    "dialog_save": "Save",
+    "dialog_cancel": "Cancel",
+    "dialog_clear": "Clear",
+    "dialog_captured": "Captured",
+    "dialog_need_key": "Add a key next to the modifiers",
+    "unavailable": "Global hotkeys are unavailable: {error}",
+    "set": "Hotkey set: {combo}",
+    "cleared": "Hotkey cleared",
+    "keys": {
+      "ctrl": "Ctrl",
+      "alt": "Alt",
+      "shift": "Shift",
+      "win": "Win",
+      "space": "Space",
+      "enter": "Enter",
+      "esc": "Esc",
+      "tab": "Tab",
+      "backspace": "Backspace",
+      "delete": "Delete",
+      "insert": "Insert",
+      "home": "Home",
+      "end": "End",
+      "pageup": "Page Up",
+      "pagedown": "Page Down",
+      "up": "Up",
+      "down": "Down",
+      "left": "Left",
+      "right": "Right",
+      "printscreen": "Print Screen",
+      "pause": "Pause",
+      "capslock": "Caps Lock"
+    },
+    "mouse": {
+      "left": "Mouse Left",
+      "right": "Mouse Right",
+      "middle": "Mouse Middle",
+      "x1": "Mouse 4",
+      "x2": "Mouse 5"
+    }
+  },
+  "topmost": {
+    "title": "Always on top",
+    "hint": "Keep the window above the game"
+  },
+  "sounds": {
+    "title": "Sound notifications",
+    "activation": "Activation",
+    "deactivation": "Deactivation",
+    "enable_activation": "Play on start",
+    "enable_deactivation": "Play on stop",
+    "preview": "Preview",
+    "choose": "Choose file",
+    "reset": "Default",
+    "default_label": "Windows default",
+    "filetypes": "Audio",
+    "not_found": "Sound file not found: {path}",
+    "failed": "Cannot play this file: {path}",
+    "unsupported": "Format not supported by the mixer"
+  },
+  "settings": {
+    "title": "Settings",
+    "subtitle": "Everything is stored in config.json next to the application.",
+    "appearance": "Appearance",
+    "language": "Language",
+    "theme": "Theme",
+    "theme_dark": "Dark",
+    "theme_light": "Light",
+    "notifications": "Notifications",
+    "keepalive": "Keep-Alive",
+    "hotkeys": "Hotkeys",
+    "network": "Network",
+    "network_module": "Active module",
+    "network_note": "The bundled module only simulates state. Implement NetworkModule.activate() / deactivate() for your game, then select it in config.json.",
+    "network_status": "Status",
+    "about": "About",
+    "about_body": "GhostWire is a modular traffic-control workspace. The UI, hotkeys, audio and configuration are complete; the packet layer ships as a replaceable module.",
+    "saved": "Settings saved",
+    "interface_sound": "UI sounds"
+  },
+  "lang": {
+    "en": "English",
+    "ru": "Русский",
+    "short_en": "EN",
+    "short_ru": "RU"
+  },
+  "theme": {
+    "dark": "Dark",
+    "light": "Light",
+    "toggle_dark": "Switch to light theme",
+    "toggle_light": "Switch to dark theme"
+  },
+  "common": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "close": "Close",
+    "add": "Add",
+    "remove": "Remove",
+    "browse": "Browse",
+    "on": "On",
+    "off": "Off",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "error": "Error",
+    "warning": "Warning",
+    "ok": "OK",
+    "none": "None"
+  },
+  "toast": {
+    "activated": "Traffic held ({mode})",
+    "deactivated": "Traffic restored",
+    "auto_stopped": "Auto-shutdown completed",
+    "settings_saved": "Settings saved"
+  },
+  "error": {
+    "title": "Something went wrong",
+    "network": "Network module failed: {error}",
+    "hotkey": "Hotkey listener failed: {error}",
+    "config": "Configuration could not be saved: {error}",
+    "unexpected": "Unexpected error: {error}"
+  },
+  "tooltip": {
+    "info": "More info"
+  }
+}

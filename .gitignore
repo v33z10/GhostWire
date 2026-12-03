@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+*.spec.bak
+logs/
+config.json
+config.json.broken
+.cache/
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini

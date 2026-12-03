@@ -28,7 +28,7 @@ class HotkeyDialog(BaseDialog):
         initial: list[str] | None,
         on_saved: Callable[[str], None],
     ) -> None:
-        super().__init__(master, app, app.ui.t("hotkey.dialog_title"), 440, 320)
+        super().__init__(master, app, app.ui.t("hotkey.dialog_title"), 400, 320)
         self._on_saved = on_saved
         self._captured: list[str] = list(initial or [])
         self._recorder = ComboRecorder(

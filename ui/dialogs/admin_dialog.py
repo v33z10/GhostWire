@@ -19,7 +19,7 @@ class AdminDialog(BaseDialog):
     """Shown when Start is pressed without administrator rights."""
 
     def __init__(self, master, app: "GhostWireApp") -> None:
-        super().__init__(master, app, app.ui.t("admin.title"), 430, 250)
+        super().__init__(master, app, app.ui.t("admin.title"), 400, 250)
         ui = app.ui
 
         self.add_heading("shield", ui.t("admin.title"), ui.t("admin.body"))

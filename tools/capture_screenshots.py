@@ -5,6 +5,7 @@ Usage: python tools/capture_screenshots.py
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -23,6 +24,11 @@ def main() -> None:
     for stale in docs.glob("screenshot-*.png"):
         stale.unlink()
 
+    os.environ["GHOSTWIRE_NO_ELEVATE"] = "1"
+    os.environ["GHOSTWIRE_CONFIG"] = str(ROOT / "docs" / ".capture-config.json")
+    config_path = ROOT / "docs" / ".capture-config.json"
+    if config_path.exists():
+        config_path.unlink()
     app = GhostWireApp()
     app.attributes("-topmost", True)
 
@@ -76,6 +82,9 @@ def main() -> None:
     pump(10)
 
     app._on_close()
+    if config_path.exists():
+        config_path.unlink()
+    os.environ.pop("GHOSTWIRE_CONFIG", None)
     print("done")
 
 

@@ -10,9 +10,7 @@ from __future__ import annotations
 import logging
 import sys
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
-
-from config.paths import app_dir
+from config.paths import log_dir, state_dir
 
 LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 
@@ -29,10 +27,10 @@ def _configure_logging() -> None:
     root.addHandler(stream)
 
     try:
-        log_dir = Path(app_dir()) / "logs"
-        log_dir.mkdir(parents=True, exist_ok=True)
+        directory = log_dir()
+        directory.mkdir(parents=True, exist_ok=True)
         file_handler = RotatingFileHandler(
-            log_dir / "ghostwire.log",
+            directory / "ghostwire.log",
             maxBytes=1_000_000,
             backupCount=3,
             encoding="utf-8",
@@ -65,10 +63,10 @@ def main() -> int:
         return 1
 
     log.info(
-        "GhostWire %s started (app dir: %s, config: %s)",
+        "GhostWire %s started (state dir: %s, config: %s)",
         app.VERSION,
-        app_dir(),
-        app_dir() / "config.json",
+        state_dir(),
+        state_dir() / "config.json",
     )
 
     def report_exception(exc_type, exc_value, exc_traceback) -> None:  # noqa: ANN001

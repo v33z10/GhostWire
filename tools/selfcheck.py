@@ -182,6 +182,31 @@ def test_settings() -> None:
     check("copy is independent", settings.keepalive_size == 180)
 
 
+def test_paths() -> None:
+    print("paths")
+    from config import paths
+
+    with tempfile.TemporaryDirectory() as tmp:
+        previous = os.environ.get("APPDATA")
+        override = os.environ.pop("GHOSTWIRE_CONFIG", None)
+        os.environ["APPDATA"] = tmp
+        try:
+            expected = Path(tmp) / "GhostWire" / "config.json"
+            check("config lives in AppData", paths.config_path() == expected, str(paths.config_path()))
+            check("logs live in AppData", paths.log_dir() == Path(tmp) / "GhostWire" / "logs")
+            manager = ConfigManager()
+            check("saves into AppData", manager.save(Settings(language="ru")))
+            check("AppData file exists", expected.is_file())
+            check("AppData value readable", manager.load().language == "ru")
+        finally:
+            if previous is not None:
+                os.environ["APPDATA"] = previous
+            else:
+                os.environ.pop("APPDATA", None)
+            if override is not None:
+                os.environ["GHOSTWIRE_CONFIG"] = override
+
+
 def test_config() -> None:
     print("config")
     with tempfile.TemporaryDirectory() as tmp:
@@ -610,6 +635,7 @@ def test_ui() -> None:
 
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["GHOSTWIRE_CONFIG"] = str(Path(tmp) / "config.json")
+        os.environ["GHOSTWIRE_NO_ELEVATE"] = "1"
         app = GhostWireApp()
         app.report_callback_exception = tkinter.Tk.report_callback_exception
 
@@ -620,8 +646,8 @@ def test_ui() -> None:
 
         try:
             pump(30)
-            check("compact width", app.winfo_width() == 440, str(app.winfo_width()))
-            check("compact height", app.winfo_height() <= 560, str(app.winfo_height()))
+            check("compact width", app.winfo_width() == 420, str(app.winfo_width()))
+            check("compact height", app.winfo_height() <= 500, str(app.winfo_height()))
             check("dashboard visible", app.dashboard.winfo_ismapped())
             check("status label", app.dashboard.status_label.cget("text") in {"IDLE", "ОЖИДАНИЕ"})
             check("keep-alive field", app.dashboard.keepalive_size_entry.get() == "180")
@@ -644,7 +670,7 @@ def test_ui() -> None:
             check("mini visible", app._mini_status.winfo_ismapped())
             app.set_mini(False)
             pump(10)
-            check("restored height", app.winfo_height() >= 440, str(app.winfo_height()))
+            check("restored height", app.winfo_height() >= 380, str(app.winfo_height()))
 
             app.show_view("settings")
             pump(20)
@@ -653,6 +679,17 @@ def test_ui() -> None:
             check("process field filled", "RobloxPlayerBeta" in app.settings_view.process_entry.get())
             app.show_view("control")
             pump()
+
+            os.environ.pop("GHOSTWIRE_NO_ELEVATE", None)
+            called: list[bool] = []
+            original_request = app.request_elevation
+            app.request_elevation = lambda quiet=False: called.append(quiet)
+            try:
+                app._auto_request_admin()
+                check("auto elevation requested", called == [True])
+            finally:
+                app.request_elevation = original_request
+                os.environ["GHOSTWIRE_NO_ELEVATE"] = "1"
 
             app.set_network_module("null")
             pump(5)
@@ -690,6 +727,7 @@ def test_ui() -> None:
             except Exception:
                 pass
         os.environ.pop("GHOSTWIRE_CONFIG", None)
+        os.environ.pop("GHOSTWIRE_NO_ELEVATE", None)
 
 
 def main() -> int:
@@ -698,6 +736,7 @@ def main() -> int:
     args = parser.parse_args()
 
     test_settings()
+    test_paths()
     test_config()
     test_hotkeys()
     test_i18n()

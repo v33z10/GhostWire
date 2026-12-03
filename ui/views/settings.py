@@ -163,8 +163,9 @@ class SettingsView(ctk.CTkScrollableFrame):
         )
         self.process_entry.grid(row=0, column=0, sticky="ew")
         self.process_entry.insert(0, self.app.settings.network_process)
-        self.process_entry.bind("<Return>", self._commit_process)
-        self.process_entry.bind("<FocusOut>", self._commit_process)
+        for target in (self.process_entry, self.process_entry._entry):
+            target.bind("<Return>", self._commit_process)
+            target.bind("<FocusOut>", self._commit_process)
         detect = ctk.CTkButton(
             entry_row,
             text=ui.t("settings.detect"),
@@ -415,7 +416,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.module_control.configure(values=modules)
         self.module_control.set(modules[0] if settings.network_module != "null" else modules[1])
 
-        if self.focus_get() is not self.process_entry:
+        if not self._entry_focused(self.process_entry):
             if self.process_entry.get().strip() != settings.network_process:
                 self.process_entry.delete(0, "end")
                 self.process_entry.insert(0, settings.network_process)
@@ -442,6 +443,14 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.strict_switch.set(settings.strict_hotkey)
         self.hotkey_value.configure(text=self.app.hotkey_label())
         self._version_label.configure(text=ui.t("app.version_label", version=self.app.VERSION))
+
+    def _entry_focused(self, entry) -> bool:
+        widget = self.focus_get()
+        while widget is not None:
+            if widget is entry:
+                return True
+            widget = getattr(widget, "master", None)
+        return False
 
     def retranslate(self) -> None:
         self.texts.apply()

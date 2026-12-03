@@ -1,8 +1,9 @@
-"""GhostWire application shell: flat dark panel, mini mode and services."""
+"""GhostWire application shell: compact dark panel, mini mode and services."""
 
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import re
 import time
@@ -31,10 +32,10 @@ LOG = logging.getLogger(__name__)
 
 __all__ = ["GhostWireApp"]
 
-WINDOW_WIDTH = 440
-DEFAULT_HEIGHT = 500
-MIN_HEIGHT = 460
-MINI_HEIGHT = 76
+WINDOW_WIDTH = 420
+DEFAULT_HEIGHT = 430
+MIN_HEIGHT = 380
+MINI_HEIGHT = 72
 
 _GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]\d+)([+-]\d+)$")
 
@@ -45,7 +46,7 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.2.2"
+    VERSION = "1.2.3"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
@@ -78,6 +79,7 @@ class GhostWireApp(ctk.CTk):
         self._probe_ports: set[int] = set()
         self._session_started = 0.0
         self._no_packet_warned = False
+        self._ka_warned = False
 
         self._configure_window()
         self._build_ui()
@@ -87,6 +89,7 @@ class GhostWireApp(ctk.CTk):
         self.after(20, self._drain_actions)
         self.after(120, self._tick)
         self.after(120, self._fit_height)
+        self.after(700, self._auto_request_admin)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ------------------------------------------------------------- services
@@ -106,11 +109,9 @@ class GhostWireApp(ctk.CTk):
         self.title("GhostWire")
         geometry = self.settings.window_geometry or f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}"
         match = _GEOMETRY_RE.match(geometry)
-        x = y = 0
         if match and int(match.group(1)) == WINDOW_WIDTH:
             height = max(MIN_HEIGHT, min(900, int(match.group(2))))
-            x, y = int(match.group(3)), int(match.group(4))
-            geometry = f"{WINDOW_WIDTH}x{height}+{x}+{y}"
+            geometry = f"{WINDOW_WIDTH}x{height}{match.group(3)}{match.group(4)}"
         else:
             geometry = f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}"
         self.geometry(geometry)
@@ -129,7 +130,7 @@ class GhostWireApp(ctk.CTk):
         self._build_header()
 
         host = ctk.CTkFrame(self, fg_color="transparent")
-        host.grid(row=1, column=0, sticky="nsew", padx=12, pady=(2, 10))
+        host.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 6))
         host.grid_columnconfigure(0, weight=1)
         host.grid_rowconfigure(0, weight=1)
         self._host = host
@@ -145,33 +146,47 @@ class GhostWireApp(ctk.CTk):
 
     def _build_header(self) -> None:
         ui = self.ui
-        header = ctk.CTkFrame(self, fg_color="transparent", height=46)
-        header.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 4))
+        header = ctk.CTkFrame(self, fg_color="transparent", height=50)
+        header.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 2))
         header.grid_columnconfigure(1, weight=1)
         header.grid_propagate(False)
         self._header = header
 
-        self.brand_chip = ctk.CTkButton(
+        # Ghost glyph itself is orange and large; no coloured plate behind it.
+        self.brand_icon = IconButton(
             header,
-            text="",
-            image=ui.icon("logo", 16, ui.color("accent")),
-            width=28,
-            height=28,
-            corner_radius=7,
-            fg_color=ui.color("accent_soft"),
-            hover_color=ui.color("surface_high"),
+            ui,
+            "logo",
+            size=32,
+            button_size=40,
+            tint=ui.color("accent"),
             command=lambda: self.show_view("control"),
+            tooltip=lambda: ui.t("app.title"),
         )
-        self.brand_chip.grid(row=0, column=0, sticky="w")
+        self.brand_icon.configure(
+            fg_color="transparent",
+            hover_color=ui.color("surface_high"),
+        )
+        self.brand_icon.grid(row=0, column=0, sticky="w", padx=(0, 7))
 
+        brand_text = ctk.CTkFrame(header, fg_color="transparent")
+        brand_text.grid(row=0, column=1, sticky="w")
         self.brand_label = ctk.CTkLabel(
-            header,
+            brand_text,
             text="GhostWire",
             font=ui.theme.font(15, "bold", display=True),
             text_color=ui.color("text"),
             anchor="w",
         )
-        self.brand_label.grid(row=0, column=1, sticky="w", padx=(8, 0))
+        self.brand_label.pack(anchor="w")
+        self.meta_label = ctk.CTkLabel(
+            brand_text,
+            text=f"v{self.VERSION} · by v33z10",
+            font=ui.theme.font(9),
+            text_color=ui.color("text_muted"),
+            anchor="w",
+        )
+        self.meta_label.pack(anchor="w")
 
         actions = ctk.CTkFrame(header, fg_color="transparent")
         actions.grid(row=0, column=2, sticky="e")
@@ -200,8 +215,8 @@ class GhostWireApp(ctk.CTk):
 
     def _build_mini_bar(self) -> None:
         ui = self.ui
-        bar = ctk.CTkFrame(self, fg_color="transparent", height=MINI_HEIGHT - 16)
-        bar.grid(row=0, column=0, rowspan=2, sticky="nsew", padx=12, pady=8)
+        bar = ctk.CTkFrame(self, fg_color="transparent", height=MINI_HEIGHT - 14)
+        bar.grid(row=0, column=0, rowspan=2, sticky="nsew", padx=10, pady=7)
         bar.grid_columnconfigure(3, weight=1)
         bar.grid_rowconfigure(0, weight=1)
         bar.grid_propagate(False)
@@ -218,7 +233,7 @@ class GhostWireApp(ctk.CTk):
             text_color=ui.color("text"),
             anchor="w",
         )
-        self._mini_status.grid(row=0, column=1, sticky="w", padx=(7, 8))
+        self._mini_status.grid(row=0, column=1, sticky="w", padx=(7, 7))
         self._mini_mode = ctk.CTkLabel(
             bar,
             text="",
@@ -234,13 +249,13 @@ class GhostWireApp(ctk.CTk):
             text_color=ui.color("accent"),
             anchor="e",
         )
-        self._mini_timer.grid(row=0, column=3, sticky="e", padx=(6, 10))
+        self._mini_timer.grid(row=0, column=3, sticky="e", padx=(4, 8))
 
         self._mini_button = ctk.CTkButton(
             bar,
             text="",
-            width=96,
-            height=32,
+            width=88,
+            height=30,
             corner_radius=8,
             font=ui.theme.font(SIZE_SMALL, "bold", display=True),
             command=self.toggle_session,
@@ -254,7 +269,7 @@ class GhostWireApp(ctk.CTk):
             command=lambda: self.set_mini(False),
             tooltip=lambda: ui.t("header.expand"),
         )
-        self._mini_expand.grid(row=0, column=5, sticky="e", padx=(4, 0))
+        self._mini_expand.grid(row=0, column=5, sticky="e", padx=(3, 0))
         bar.grid_remove()
 
     # ------------------------------------------------------------- navigation
@@ -287,14 +302,14 @@ class GhostWireApp(ctk.CTk):
         )
 
     def _fit_height(self) -> None:
-        """Size the window to its content so nothing can be clipped."""
+        """Match the window to the dashboard content, without spare space."""
         if self._mini or self._view_name != "control":
             return
         try:
             self.update_idletasks()
+            header = self._header.winfo_reqheight() + 10
             content = self.dashboard.winfo_reqheight()
-            header = self._header.winfo_reqheight() + 18
-            height = max(MIN_HEIGHT, min(900, header + content + 22))
+            height = max(MIN_HEIGHT, min(900, header + content + 10))
             geometry = self.geometry()
             match = _GEOMETRY_RE.match(geometry)
             x, y = (int(match.group(3)), int(match.group(4))) if match else (0, 0)
@@ -376,6 +391,7 @@ class GhostWireApp(ctk.CTk):
         if self.controller.start():
             self._session_started = time.monotonic()
             self._no_packet_warned = False
+            self._ka_warned = False
         self._refresh_views()
 
     def _show_admin_dialog(self) -> None:
@@ -507,33 +523,51 @@ class GhostWireApp(ctk.CTk):
         if not ports:
             return {"text": ui.t("network.waiting_match"), "kind": "muted", "elevate": False}
         if self.controller.is_active:
-            return {
-                "text": ui.t(
+            if self.settings.keepalive_enabled:
+                text = ui.t(
+                    "network.holding_ka",
+                    process=primary,
+                    sockets=len(ports),
+                    held=module.packets_held,
+                    seen=module.packets_seen,
+                    ka=module.keepalive_passed,
+                )
+            else:
+                text = ui.t(
                     "network.holding",
                     process=primary,
                     sockets=len(ports),
                     held=module.packets_held,
                     seen=module.packets_seen,
-                ),
-                "kind": "ok",
-                "elevate": False,
-            }
+                )
+            return {"text": text, "kind": "ok", "elevate": False}
         return {
             "text": ui.t("network.ready", process=primary, count=len(ports)),
             "kind": "ok",
             "elevate": False,
         }
 
-    def request_elevation(self) -> None:
+    def _auto_request_admin(self) -> None:
+        """Ask for elevation on launch; only once and only for the real backend."""
+        if os.environ.get("GHOSTWIRE_NO_ELEVATE"):
+            return
+        if is_admin() or not isinstance(self.controller.network, ProcessUdpNetworkModule):
+            return
+        self.request_elevation(quiet=True)
+
+    def request_elevation(self, quiet: bool = False) -> None:
         if is_admin():
-            self.show_toast(self.ui.t("settings.admin_yes"), "info")
+            if not quiet:
+                self.show_toast(self.ui.t("settings.admin_yes"), "info")
             return
         if relaunch_as_admin():
             self._save()
-            # Leave the modal nested loop before tearing the window down.
             self.after(150, self._exit_for_elevation)
             return
-        self.show_toast(self.ui.t("error.elevation"), "error")
+        self.show_toast(
+            self.ui.t("admin.cancelled" if quiet else "error.elevation"),
+            "warning" if quiet else "error",
+        )
 
     def _exit_for_elevation(self) -> None:
         try:
@@ -743,6 +777,28 @@ class GhostWireApp(ctk.CTk):
                 LOG.exception("queued action failed")
         self.after(20, self._drain_actions)
 
+    def _check_packet_flow(self) -> None:
+        module = self.controller.network
+        if not self.controller.is_active or not isinstance(module, ProcessUdpNetworkModule):
+            return
+        if not self._session_started:
+            return
+        if time.monotonic() - self._session_started < 3.0:
+            return
+        if module.packets_seen == 0 and not self._no_packet_warned:
+            self._no_packet_warned = True
+            self.show_toast(self.ui.t("network.no_packets"), "warning")
+        if (
+            self.settings.keepalive_enabled
+            and module.keepalive_passed == 0
+            and not self._ka_warned
+        ):
+            self._ka_warned = True
+            self.show_toast(
+                self.ui.t("network.keepalive_empty", size=self.settings.keepalive_size),
+                "warning",
+            )
+
     def _tick(self) -> None:
         try:
             self.controller.tick()
@@ -754,18 +810,6 @@ class GhostWireApp(ctk.CTk):
         except Exception:  # pragma: no cover
             LOG.exception("tick failed")
         self.after(250, self._tick)
-
-    def _check_packet_flow(self) -> None:
-        module = self.controller.network
-        if not self.controller.is_active or not isinstance(module, ProcessUdpNetworkModule):
-            return
-        if self._no_packet_warned or not self._session_started:
-            return
-        if time.monotonic() - self._session_started < 3.0:
-            return
-        if module.packets_seen == 0:
-            self._no_packet_warned = True
-            self.show_toast(self.ui.t("network.no_packets"), "warning")
 
     # ---------------------------------------------------------------- persist
     def _save(self) -> None:

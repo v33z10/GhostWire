@@ -72,8 +72,8 @@ class DashboardView(ctk.CTkFrame):
     # --------------------------------------------------------------- status
     def _build_status(self) -> None:
         ui = self.ui
-        card = Card(self, ui, padding=(12, 9))
-        card.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        card = Card(self, ui, padding=(10, 7))
+        card.grid(row=1, column=0, sticky="ew", pady=(6, 0))
         body = card.content
         body.grid_columnconfigure(1, weight=1)
 
@@ -104,6 +104,7 @@ class DashboardView(ctk.CTkFrame):
             text_color=ui.color("text_muted"),
             anchor="w",
             justify="left",
+            height=16,
         )
         self.status_hint.grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 0))
 
@@ -113,14 +114,14 @@ class DashboardView(ctk.CTkFrame):
         self.action_button = ctk.CTkButton(
             self,
             text="",
-            height=50,
+            height=46,
             corner_radius=10,
             font=ui.theme.font(SIZE_BODY + 2, "bold", display=True),
             image=ui.icon("play", 16, ui.color("accent_text")),
             compound="left",
             command=self.app.toggle_session,
         )
-        self.action_button.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        self.action_button.grid(row=2, column=0, sticky="ew", pady=(6, 0))
 
     # ------------------------------------------------------------- settings
     def _row_shell(self, parent, row: int, icon: str) -> tuple[ctk.CTkFrame, ctk.CTkLabel]:
@@ -142,8 +143,8 @@ class DashboardView(ctk.CTkFrame):
 
     def _build_settings(self) -> None:
         ui = self.ui
-        card = Card(self, ui, padding=(12, 2))
-        card.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        card = Card(self, ui, padding=(10, 2))
+        card.grid(row=3, column=0, sticky="ew", pady=(6, 0))
         body = card.content
         body.grid_columnconfigure(0, weight=1)
 
@@ -151,8 +152,9 @@ class DashboardView(ctk.CTkFrame):
         row, label = self._row_shell(body, 0, "pulse")
         self.texts.bind(label, "keepalive.title")
         self.keepalive_size_entry = self._number_entry(row, 2, self.app.settings.keepalive_size)
-        self.keepalive_size_entry.bind("<Return>", self._commit_keepalive)
-        self.keepalive_size_entry.bind("<FocusOut>", self._commit_keepalive)
+        for target in (self.keepalive_size_entry, self.keepalive_size_entry._entry):
+            target.bind("<Return>", self._commit_keepalive)
+            target.bind("<FocusOut>", self._commit_keepalive)
         self.keepalive_unit = ctk.CTkLabel(
             row,
             text="",
@@ -179,8 +181,9 @@ class DashboardView(ctk.CTkFrame):
         row, label = self._row_shell(body, 2, "timer")
         self.texts.bind(label, "auto.title")
         self.seconds_entry = self._number_entry(row, 2, self.app.settings.auto_shutdown_seconds)
-        self.seconds_entry.bind("<Return>", self._commit_seconds)
-        self.seconds_entry.bind("<FocusOut>", self._commit_seconds)
+        for target in (self.seconds_entry, self.seconds_entry._entry):
+            target.bind("<Return>", self._commit_seconds)
+            target.bind("<FocusOut>", self._commit_seconds)
         self.seconds_unit = ctk.CTkLabel(
             row,
             text="",
@@ -286,7 +289,7 @@ class DashboardView(ctk.CTkFrame):
     def _build_network_bar(self) -> None:
         ui = self.ui
         bar = ctk.CTkFrame(self, fg_color="transparent")
-        bar.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+        bar.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         bar.grid_columnconfigure(1, weight=1)
         self.network_icon = ctk.CTkLabel(
             bar, text="", image=ui.icon("shield", 13, ui.color("text_faint")), width=15
@@ -295,9 +298,10 @@ class DashboardView(ctk.CTkFrame):
         self.network_text = ctk.CTkLabel(
             bar,
             text="",
-            font=ui.theme.font(SIZE_TINY, mono=True),
+            font=ui.theme.font(9, mono=True),
             text_color=ui.color("text_faint"),
             anchor="w",
+            height=14,
         )
         self.network_text.grid(row=0, column=1, sticky="w", padx=(6, 6))
         self.elevate_button = ctk.CTkButton(
@@ -380,11 +384,11 @@ class DashboardView(ctk.CTkFrame):
         self.topmost_var.set(bool(settings.always_on_top))
 
         if self.keepalive_size_entry.get().strip() != str(settings.keepalive_size):
-            if self.focus_get() is not self.keepalive_size_entry:
+            if not self._entry_focused(self.keepalive_size_entry):
                 self.keepalive_size_entry.delete(0, "end")
                 self.keepalive_size_entry.insert(0, str(settings.keepalive_size))
         if self.seconds_entry.get().strip() != str(settings.auto_shutdown_seconds):
-            if self.focus_get() is not self.seconds_entry:
+            if not self._entry_focused(self.seconds_entry):
                 self.seconds_entry.delete(0, "end")
                 self.seconds_entry.insert(0, str(settings.auto_shutdown_seconds))
 
@@ -408,6 +412,15 @@ class DashboardView(ctk.CTkFrame):
                 self.elevate_button.grid()
             else:
                 self.elevate_button.grid_remove()
+
+    def _entry_focused(self, entry) -> bool:
+        """True while the caret is inside ``entry`` (including its inner Tk widget)."""
+        widget = self.focus_get()
+        while widget is not None:
+            if widget is entry:
+                return True
+            widget = getattr(widget, "master", None)
+        return False
 
     def _changed(self, key: str, value: object) -> bool:
         if self._last.get(key) == value:

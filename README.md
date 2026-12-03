@@ -2,7 +2,7 @@
 
 A compact, always-on-top panel for holding game traffic on demand. GhostWire resolves the target process, collects its UDP sockets, and filters only those through WinDivert, so the two hold modes affect the game and nothing else on the machine.
 
-The window is about 440x470, dark with an orange accent, and collapses into a 440x76 mini bar while you play.
+The window is about 420x420, dark with an orange accent and an orange ghost mark, and collapses into a 420x72 mini bar while you play. The header shows the program version and the author, v33z10.
 
 ## Screenshots
 
@@ -26,6 +26,7 @@ The window is about 440x470, dark with an orange accent, and collapses into a 44
 - **Auto-shutdown.** Countdown in seconds with a live timer.
 - **Global hotkeys.** Keyboard combinations and mouse buttons, strict mode on by default.
 - **Always on top** with a one-click mini mode.
+- **Automatic elevation.** On launch GhostWire asks for administrator rights so traffic control works immediately; if you decline, the panel still opens and explains what is missing.
 - **Sound cues.** Separate activation and deactivation sounds with preview and reset.
 - **English and Russian**, switched instantly.
 - **Live diagnostics.** The bottom strip shows the target process, socket count and `held/seen` packet counters.
@@ -70,7 +71,7 @@ python main.py
 
 Then:
 
-1. Press **Start**. If GhostWire is not elevated, a dialog offers **Restart as administrator**; confirm the UAC prompt.
+1. The UAC prompt appears on launch. If you decline it, pressing **Start** offers **Restart as administrator** again.
 2. Start the game and join a match. If the bottom strip says `Not running`, open Settings > Traffic > **Detect** and pick the process with the most sockets.
 3. Wait for `RobloxPlayerBeta.exe · N sockets`, then press **Start** or the hotkey.
 4. Hold for 3-10 seconds and watch the result; the strip shows `held/seen` so you can see the filter working.
@@ -85,6 +86,7 @@ Then:
 | `Waiting for UDP traffic` | The process has no UDP sockets yet; join a match |
 | `RobloxPlayerBeta.exe · 3 sockets` | Ready to hold |
 | `... · held 42/seen 128` | Holding works; 42 of 128 packets were dropped |
+| `... · KA 0` | Keep-Alive is on but no packet of that size has matched yet |
 
 If the session runs for three seconds with `seen 0`, the panel warns you: no packet matched the filter, so either the process or the game state is wrong.
 
@@ -99,7 +101,7 @@ If the session runs for three seconds with `seen 0`, the panel warns you: no pac
 
 Keep-Alive is a packet size, not a byte pattern. Set the field to the payload size of the game's heartbeat packet (1-500 bytes, for example `180`). Every packet of exactly that size is forwarded through the hold.
 
-Open the field in the panel, type the size and press Enter. The value is stored in `config.json` and survives restarts.
+Open the field in the panel, type the size and press Enter or click elsewhere (the value commits on focus loss). The value is stored in `%APPDATA%\GhostWire\config.json` and survives restarts.
 
 ## Hotkeys
 
@@ -113,7 +115,7 @@ If the game runs elevated, GhostWire must run elevated as well, otherwise Window
 
 ## Configuration
 
-`config.json` next to the executable (or the project root when running from source):
+`config.json` in `%APPDATA%\GhostWire\` (Roaming). A config left next to an older build is copied there once on first launch; logs live in `%APPDATA%\GhostWire\logs\`:
 
 | Key | Type | Meaning |
 | --- | --- | --- |
@@ -196,6 +198,8 @@ python tools/capture_screenshots.py       # refresh docs/screenshot-*.png
 python tools/build_icons.py --sheet       # regenerate icons
 ```
 
+For isolated runs set `GHOSTWIRE_CONFIG` to a temp path and `GHOSTWIRE_NO_ELEVATE=1` to skip the launch UAC prompt (the tests do this automatically).
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
@@ -218,7 +222,7 @@ GhostWire changes traffic only through the backend you enable and only for the c
 
 Компактная панель поверх игры для удержания трафика по команде. GhostWire находит целевой процесс, собирает его UDP-сокеты и фильтрует только их через WinDivert, поэтому режимы действуют на игру и ни на что больше.
 
-Окно примерно 440x470, тёмное с оранжевым акцентом, сворачивается в полосу 440x76.
+Окно примерно 420x420, тёмное с оранжевым акцентом и оранжевым призраком, сворачивается в полосу 420x72. В шапке видны версия программы и автор, v33z10.
 
 ## Скриншоты
 
@@ -242,6 +246,7 @@ GhostWire changes traffic only through the backend you enable and only for the c
 - **Авто-выключение.** Отсчёт в секундах с живым таймером.
 - **Глобальные хоткеи.** Клавиатура и кнопки мыши, строгий режим включён.
 - **Поверх всех окон** и мини-режим в один клик.
+- **Автоматическое повышение прав.** При запуске GhostWire сразу запрашивает права администратора, чтобы управление трафиком работало без лишних шагов; при отказе панель открывается и объясняет, чего не хватает.
 - **Звуки.** Отдельные звуки запуска и остановки, прослушивание, сброс.
 - **English и Русский** с мгновенным переключением.
 - **Живая диагностика.** Нижняя строка показывает процесс, число сокетов и счётчики `удержано/всего`.
@@ -286,7 +291,7 @@ python main.py
 
 Далее:
 
-1. Нажмите **Запустить**. Если прав нет, откроется диалог с кнопкой **Перезапустить от админа**; подтвердите UAC.
+1. При запуске появится запрос UAC. Если отказаться, при нажатии **Запустить** снова откроется диалог с кнопкой **Перезапустить от админа**.
 2. Запустите игру и зайдите в матч. Если строка снизу показывает `Не запущен`, откройте Настройки > Трафик > **Найти** и выберите процесс с наибольшим числом сокетов.
 3. Дождитесь `RobloxPlayerBeta.exe · N сокетов` и нажмите **Запустить** или хоткей.
 4. Держите 3-10 секунд и смотрите на результат; счётчики `удержано/всего` показывают, что фильтр работает.
@@ -301,6 +306,7 @@ python main.py
 | `Ожидание UDP-трафика` | У процесса ещё нет UDP-сокетов; зайдите в матч |
 | `RobloxPlayerBeta.exe · 3 сокетов` | Готово к удержанию |
 | `... · удержано 42/128` | Удержание работает: 42 из 128 пакетов отброшено |
+| `... · KA 0` | Keep-Alive включён, но пакетов такого размера пока нет |
 
 Если сессия идёт три секунды с `всего 0`, панель предупредит: ни один пакет не совпал с фильтром, значит процесс или состояние игры выбраны неверно.
 
@@ -315,7 +321,7 @@ python main.py
 
 Keep-Alive - это размер пакета, а не байтовый шаблон. Укажите размер payload heartbeat-пакета игры (1-500 байт, например `180`). Все пакеты ровно такого размера проходят мимо удержания.
 
-Поле находится на панели: введите размер и нажмите Enter. Значение сохраняется в `config.json`.
+Поле находится на панели: введите размер и нажмите Enter или кликните в другое место (значение сохраняется при потере фокуса). Значение хранится в `%APPDATA%\GhostWire\config.json`.
 
 ## Хоткеи
 
@@ -329,7 +335,7 @@ Keep-Alive - это размер пакета, а не байтовый шабл
 
 ## Конфигурация
 
-`config.json` рядом с исполняемым файлом (или в корне проекта при запуске из исходников):
+`config.json` в `%APPDATA%\GhostWire\` (Roaming). Старый конфиг рядом с прошлой сборкой один раз копируется туда при первом запуске; логи лежат в `%APPDATA%\GhostWire\logs\`:
 
 | Ключ | Тип | Назначение |
 | --- | --- | --- |
@@ -409,6 +415,8 @@ python tools/selfcheck.py --ui            # плюс живое окно, мин
 python tools/capture_screenshots.py       # обновить docs/screenshot-*.png
 python tools/build_icons.py --sheet       # пересобрать иконки
 ```
+
+Для изолированного запуска задайте `GHOSTWIRE_CONFIG` (путь к временному конфигу) и `GHOSTWIRE_NO_ELEVATE=1`, чтобы пропустить запрос UAC при старте (тесты делают это сами).
 
 ## Возможные проблемы
 

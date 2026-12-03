@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
-from .paths import config_path
+from .paths import config_path, legacy_config_path, uses_override
 from .settings import Settings
 
 __all__ = ["ConfigManager"]
@@ -20,7 +21,22 @@ __all__ = ["ConfigManager"]
 class ConfigManager:
     def __init__(self, path: Path | None = None) -> None:
         self._path = Path(path) if path else config_path()
+        self._explicit = path is not None
         self.last_error: str | None = None
+        self._migrate_legacy()
+
+    def _migrate_legacy(self) -> None:
+        """Move a config that older builds kept next to the executable."""
+        if self._explicit or uses_override() or self._path.exists():
+            return
+        legacy = legacy_config_path()
+        if legacy == self._path or not legacy.is_file():
+            return
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(legacy, self._path)
+        except OSError:
+            pass
 
     @property
     def path(self) -> Path:

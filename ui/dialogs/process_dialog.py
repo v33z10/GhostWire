@@ -23,7 +23,7 @@ class ProcessPickerDialog(BaseDialog):
         app: "GhostWireApp",
         on_picked: Callable[[str], None],
     ) -> None:
-        super().__init__(master, app, app.ui.t("process.title"), 430, 430)
+        super().__init__(master, app, app.ui.t("process.title"), 390, 400)
         self._on_picked = on_picked
 
         self.add_heading("network", app.ui.t("process.title"), app.ui.t("process.hint"))

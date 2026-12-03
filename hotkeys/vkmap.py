@@ -82,6 +82,7 @@ def token_from_key(key) -> str | None:  # noqa: ANN001 - pynput type is optional
 
 def token_from_button(button) -> str | None:  # noqa: ANN001 - pynput type is optional
     name = getattr(button, "name", None)
-    if name in {"left", "right", "middle", "x1", "x2"}:
+    # Left/right clicks are reserved for the interface (Save, Cancel and so on).
+    if name in {"middle", "x1", "x2"}:
         return f"mouse_{name}"
     return None

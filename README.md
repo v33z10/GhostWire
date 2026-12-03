@@ -104,7 +104,8 @@ Open the field in the panel, type the size and press Enter. The value is stored 
 ## Hotkeys
 
 - Default: `Ctrl+Shift+G`, strict mode enabled.
-- The recorder accepts modifiers plus a key, or a mouse button: `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_x1`, `mouse_x2`.
+- The recorder accepts modifiers, a key, or a mouse button: `mouse_middle`, `mouse_x1`, `mouse_x2`. Left and right clicks are reserved for the window, so Save and Cancel always work.
+- Modifier-only shortcuts are supported: `Ctrl`, `Ctrl+Shift`, `Alt+Shift` and so on. A bare modifier fires every time it is pressed.
 - Keys are resolved through Windows virtual-key codes, so the shortcut works on any keyboard layout.
 - Strict mode requires the pressed set to match the combination exactly; loose mode fires as soon as the combination is held.
 
@@ -319,7 +320,8 @@ Keep-Alive - это размер пакета, а не байтовый шабл
 ## Хоткеи
 
 - По умолчанию: `Ctrl+Shift+G`, строгий режим включён.
-- Рекордер принимает модификаторы плюс клавишу или кнопку мыши: `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_x1`, `mouse_x2`.
+- Рекордер принимает модификаторы, клавишу или кнопку мыши: `mouse_middle`, `mouse_x1`, `mouse_x2`. ЛКМ и ПКМ зарезервированы за интерфейсом, поэтому Save и Cancel всегда нажимаются.
+- Сочетания только из модификаторов поддерживаются: `Ctrl`, `Ctrl+Shift`, `Alt+Shift` и т.п. Одиночный модификатор срабатывает при каждом нажатии.
 - Клавиши определяются по виртуальным кодам Windows, поэтому работают при любой раскладке.
 - Строгий режим требует точного совпадения набора; свободный срабатывает, как только комбинация входит в набор зажатого.
 

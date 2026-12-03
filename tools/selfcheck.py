@@ -213,7 +213,9 @@ def test_hotkeys() -> None:
     print("hotkeys")
     check("parse", parse_combo("Ctrl+Shift+G") == frozenset({"ctrl", "shift", "g"}))
     check("aliases", parse_combo("control + spacebar") == frozenset({"ctrl", "space"}))
-    check("mouse", parse_combo("lmb+ctrl") == frozenset({"mouse_left", "ctrl"}))
+    check("middle mouse", parse_combo("mmb+ctrl") == frozenset({"mouse_middle", "ctrl"}))
+    check("left click rejected", parse_combo("mouse_left") is None)
+    check("right click rejected", parse_combo("rmb") is None)
     check("canonical order", canonical(parse_combo("g+shift+ctrl")) == "ctrl+shift+g")
     check("ordered tokens", ordered_tokens(parse_combo("mouse_x1+g+ctrl")) == ["ctrl", "g", "mouse_x1"])
     check("reject unknown", parse_combo("ctrl+banana") is None)
@@ -260,6 +262,30 @@ def test_hotkeys() -> None:
     engine._press("g")
     check("loose fires with W held", len(fired) == 1)
 
+    # Modifier-only shortcuts are valid now (Ctrl alone, Ctrl+Shift, ...).
+    engine.set_enabled(True)
+    engine.set_strict(True)
+    engine.set_combo("ctrl")
+    fired.clear()
+    for token in ("g", "shift", "ctrl", "w"):
+        engine._release(token)
+    engine._press("shift")
+    engine._press("ctrl")
+    check("strict modifier-only blocks extras", len(fired) == 0)
+    engine._release("shift")
+    engine._release("ctrl")
+    engine._press("ctrl")
+    check("modifier-only fires", len(fired) == 1)
+    engine._release("ctrl")
+
+    engine.set_combo("ctrl+shift")
+    fired.clear()
+    engine._press("ctrl")
+    engine._press("shift")
+    check("two modifiers fire", len(fired) == 1)
+    engine._release("shift")
+    engine._release("ctrl")
+
     engine.set_enabled(False)
     fired.clear()
     for token in ("g", "shift", "ctrl", "w"):
@@ -270,8 +296,15 @@ def test_hotkeys() -> None:
     check("disabled ignores combos", not fired)
     engine.stop()
 
-    from hotkeys.vkmap import token_from_key
+    from hotkeys.vkmap import token_from_button, token_from_key
 
+    class FakeButton:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+    check("middle button allowed", token_from_button(FakeButton("middle")) == "mouse_middle")
+    check("left button ignored", token_from_button(FakeButton("left")) is None)
+    check("right button ignored", token_from_button(FakeButton("right")) is None)
     check("vk letter", token_from_key(FakeKey(0x47)) == "g")
     check("vk f-key", token_from_key(FakeKey(0x76)) == "f7")
     check("vk modifier", token_from_key(FakeKey(0xA2)) == "ctrl")
@@ -631,9 +664,10 @@ def test_ui() -> None:
             pump(10)
             check("session stops from UI", not app.controller.is_active)
 
-            dialog = HotkeyDialog(app, app, ["ctrl", "shift", "g"], on_saved=lambda combo: None)
+            dialog = HotkeyDialog(app, app, ["ctrl"], on_saved=lambda combo: None)
             pump(10)
             check("hotkey dialog", dialog.winfo_exists())
+            check("modifier-only savable", dialog._save_button.cget("state") == "normal")
             dialog.close()
             pump(4)
 

@@ -16,7 +16,7 @@ __all__ = [
 ]
 
 MODIFIERS = ("ctrl", "alt", "shift", "win")
-MOUSE_TOKENS = ("mouse_left", "mouse_right", "mouse_middle", "mouse_x1", "mouse_x2")
+MOUSE_TOKENS = ("mouse_middle", "mouse_x1", "mouse_x2")
 
 _NAMED_TOKENS = {
     "space",
@@ -58,14 +58,8 @@ _ALIASES = {
     "spacebar": "space",
     "print": "printscreen",
     "prtsc": "printscreen",
-    "lmb": "mouse_left",
-    "leftclick": "mouse_left",
-    "rmb": "mouse_right",
-    "rightclick": "mouse_right",
     "mmb": "mouse_middle",
     "middleclick": "mouse_middle",
-    "mouseleft": "mouse_left",
-    "mouseright": "mouse_right",
     "mousemiddle": "mouse_middle",
     "mouse4": "mouse_x1",
     "mouse5": "mouse_x2",
@@ -87,6 +81,8 @@ def token_from_text(raw: str) -> str | None:
     if not token:
         return None
     token = _ALIASES.get(token, token)
+    if token in {"mouse_left", "mouse_right"}:
+        return None
     if token in MODIFIERS or token in MOUSE_TOKENS or token in _NAMED_TOKENS:
         return token
     if len(token) == 1 and (token.isalpha() or token.isdigit()):

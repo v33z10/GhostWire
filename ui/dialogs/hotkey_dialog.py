@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Callable
 
 import customtkinter as ctk
 
-from hotkeys.model import canonical, is_modifier, ordered_tokens
+from hotkeys.model import canonical, ordered_tokens
 from hotkeys.recorder import ComboRecorder
 from ui.dialogs.base import BaseDialog
 from ui.theme import SIZE_SMALL, SIZE_TINY
@@ -159,18 +159,15 @@ class HotkeyDialog(BaseDialog):
         self._status_label.configure(
             text=ui.t("hotkey.dialog_captured") if has_tokens and complete else ui.t("hotkey.dialog_waiting")
         )
-        only_modifiers = has_tokens and all(is_modifier(token) for token in self._captured)
-        self._validation.configure(text=ui.t("hotkey.dialog_need_key") if only_modifiers else "")
-        self._save_button.configure(
-            state="normal" if has_tokens and not only_modifiers else "disabled"
-        )
+        self._validation.configure(text="")
+        self._save_button.configure(state="normal" if has_tokens else "disabled")
 
     def _clear(self) -> None:
         self._captured = []
         self._render()
 
     def _save(self) -> None:
-        if not self._captured or all(is_modifier(token) for token in self._captured):
+        if not self._captured:
             return
         self._on_saved(canonical(self._captured))
         self.close()

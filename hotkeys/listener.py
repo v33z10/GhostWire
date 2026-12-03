@@ -12,7 +12,7 @@ import logging
 import threading
 from typing import Callable
 
-from .model import is_modifier, parse_combo
+from .model import parse_combo
 from .vkmap import token_from_button, token_from_key
 
 LOG = logging.getLogger(__name__)
@@ -139,9 +139,6 @@ class HotkeyEngine:
         if not self._combo.issubset(self._pressed):
             return False
         if self._strict and self._pressed != self._combo:
-            return False
-        # A shortcut made of modifiers only would fire on every modifier press.
-        if all(is_modifier(token) for token in self._combo):
             return False
         return True
 

@@ -46,7 +46,7 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.3.1"
+    VERSION = "1.3.2"
 
     def __init__(self) -> None:
         self._config = ConfigManager()

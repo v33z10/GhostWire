@@ -710,18 +710,32 @@ def svg_document(shapes: Iterable[Shape], color: str = "currentColor") -> str:
 
 
 def build_app_icon() -> None:
-    """Compose the .ico used for the window and the executable."""
-    scale = 8
-    base = 256
-    canvas = base * scale
-    img = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
-    # Transparent icon: only the orange ghost, no dark plate.
-    glyph = render(_logo(), "#FF8A3D", canvas)
-    img.alpha_composite(glyph)
-    icon = img.resize((base, base), Image.LANCZOS)
+    """Compose app.ico/app.png from assets/app-icon.png, or fall back to the ghost."""
+    source = ROOT / "assets" / "app-icon.png"
+    if source.is_file():
+        img = Image.open(source).convert("RGBA")
+        bbox = img.getchannel("A").getbbox()
+        if bbox:
+            img = img.crop(bbox)
+        side = max(img.size)
+        pad = int(side * 0.08)
+        canvas = Image.new("RGBA", (side + 2 * pad, side + 2 * pad), (0, 0, 0, 0))
+        canvas.alpha_composite(img, ((canvas.width - img.width) // 2, (canvas.height - img.height) // 2))
+        icon = canvas.resize((256, 256), Image.LANCZOS)
+    else:
+        scale = 8
+        base = 256
+        canvas_size = base * scale
+        canvas = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+        glyph = render(_logo(), "#FF8A3D", canvas_size)
+        canvas.alpha_composite(glyph)
+        icon = canvas.resize((base, base), Image.LANCZOS)
     DOCS.mkdir(parents=True, exist_ok=True)
     (ROOT / "assets").mkdir(parents=True, exist_ok=True)
-    icon.save(ROOT / "assets" / "app.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    icon.save(
+        ROOT / "assets" / "app.ico",
+        sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+    )
     icon.save(ROOT / "assets" / "app.png")
 
 

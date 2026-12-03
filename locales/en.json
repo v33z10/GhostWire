@@ -21,8 +21,8 @@
     "label": "Mode",
     "freeze": "Freeze",
     "teleport": "Teleport",
-    "freeze_hint": "Opponents freeze for you; they still see you move",
-    "teleport_hint": "You appear frozen to everyone else"
+    "freeze_hint": "Not receiving updates: everyone freezes on your screen.",
+    "teleport_hint": "Not sending input: you freeze for others, they still move for you."
   },
   "action": {
     "start": "Start",
@@ -47,7 +47,7 @@
   },
   "keepalive": {
     "title": "Keep-Alive",
-    "description": "Packets up to this payload size (1-500 bytes) bypass the hold, so the game keeps its heartbeat. If the game still disconnects, raise the value to 300-500.",
+    "description": "Packets up to this payload size (1-500 bytes) bypass the hold. Larger values keep the connection alive better but weaken the hold; use 1-200 for Teleport.",
     "enabled": "Enable Keep-Alive",
     "enabled_hint": "Pass small heartbeat packets through the hold",
     "bytes": "Byte patterns",
@@ -60,7 +60,8 @@
     "count": "{count} patterns",
     "saved": "Keep-Alive patterns saved",
     "dialog_title": "Keep-Alive bytes",
-    "unit": "B"
+    "unit": "B",
+    "teleport_weak": "Teleport with Keep-Alive above 200 passes movement packets and weakens the freeze. Use 1-200 for Teleport."
   },
   "auto": {
     "title": "Auto-shutdown",

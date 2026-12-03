@@ -651,6 +651,16 @@ def test_ui() -> None:
             pump(30)
             check("compact width", app.winfo_width() == 420, str(app.winfo_width()))
             check("compact height", app.winfo_height() <= 500, str(app.winfo_height()))
+            check("mode hint present", bool(app.dashboard.mode_hint.cget("text")))
+            app.set_mode("teleport")
+            pump(3)
+            check(
+                "teleport hint explains direction",
+                app.dashboard.mode_hint.cget("text") == app.ui.t("mode.teleport_hint"),
+            )
+            app.set_mode("freeze")
+            pump(3)
+            check("strip is readable", int(app.dashboard.network_text.cget("height")) >= 22)
             check("dashboard visible", app.dashboard.winfo_ismapped())
             check("status label", app.dashboard.status_label.cget("text") in {"IDLE", "ОЖИДАНИЕ"})
             check("keep-alive field", app.dashboard.keepalive_size_entry.get() == "180")

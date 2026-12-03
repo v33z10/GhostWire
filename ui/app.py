@@ -46,7 +46,7 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.2.6"
+    VERSION = "1.2.7"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
@@ -401,6 +401,15 @@ class GhostWireApp(ctk.CTk):
         self.controller.set_mode(Mode.coerce(mode))
         self._save()
         self._refresh_views()
+        self._warn_keepalive_teleport()
+
+    def _warn_keepalive_teleport(self) -> None:
+        if (
+            self.settings.mode == "teleport"
+            and self.settings.keepalive_enabled
+            and self.settings.keepalive_size > 200
+        ):
+            self.show_toast(self.ui.t("keepalive.teleport_weak"), "warning")
 
     def apply_settings(self) -> None:
         self.controller.apply_settings(self.settings)
@@ -410,6 +419,7 @@ class GhostWireApp(ctk.CTk):
         self.apply_settings()
         self._save()
         self._refresh_views()
+        self._warn_keepalive_teleport()
 
     def set_keepalive_size(self, raw: str | int) -> None:
         try:
@@ -427,6 +437,7 @@ class GhostWireApp(ctk.CTk):
         self.controller.set_keepalive_size(value)
         self._save()
         self._refresh_views()
+        self._warn_keepalive_teleport()
 
     def set_auto_enabled(self, enabled: bool) -> None:
         self.settings.auto_shutdown_enabled = bool(enabled)

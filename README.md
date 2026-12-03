@@ -2,7 +2,7 @@
 
 A compact, always-on-top panel for holding game traffic on demand. GhostWire resolves the target process, collects its UDP sockets, and filters only those through WinDivert, so the two hold modes affect the game and nothing else on the machine.
 
-The window is about 420x420, dark with an orange accent and an orange ghost mark, and collapses into a 420x72 mini bar while you play. The header shows the program version and the author, v33z10.
+The window is about 420x440, dark with an orange accent and an orange ghost mark, and collapses into a 420x72 mini bar while you play. The header shows the program version and the author, v33z10.
 
 ## Screenshots
 
@@ -27,6 +27,7 @@ The window is about 420x420, dark with an orange accent and an orange ghost mark
 - **Global hotkeys.** Keyboard combinations and mouse buttons, strict mode on by default.
 - **Always on top** with a one-click mini mode.
 - **Automatic elevation.** On launch GhostWire asks for administrator rights so traffic control works immediately; if you decline, the panel still opens and explains what is missing.
+- **One instance only.** A second launch focuses the existing copy instead of starting another traffic filter.
 - **Sound cues.** Separate activation and deactivation sounds with preview and reset.
 - **English and Russian**, switched instantly.
 - **Live diagnostics.** The bottom strip shows the target process, socket count and `held/seen` packet counters.
@@ -43,7 +44,7 @@ The window is about 420x420, dark with an orange accent and an orange ghost mark
 
 4. Every matching packet is re-injected except the held direction:
    - `Freeze` drops inbound packets: your client stops receiving server updates, so opponents freeze on your screen while your input still reaches the server.
-   - `Teleport` drops outbound packets: the server stops receiving your input, so you appear frozen to other players while you still see them.
+   - `Teleport` drops outbound packets: the server stops receiving your input, so your character freezes for other players while you still see them moving. Keep-Alive above ~200 lets movement packets through and weakens the effect.
 5. Packets are read and re-injected one by one through the stable pydivert path. A monitor thread refreshes the port list every two seconds and reopens the handle only when the game moves to a completely different port set.
 6. Payloads of the configured Keep-Alive size are always forwarded.
 
@@ -95,7 +96,7 @@ If the session runs for three seconds with `seen 0`, the panel warns you: no pac
 | Mode | Dropped direction | What you see | What others see |
 | --- | --- | --- | --- |
 | Freeze | Inbound | Opponents stop moving | You keep moving normally |
-| Teleport | Outbound | Opponents keep moving | You appear frozen |
+| Teleport | Outbound | They still move on your screen | Your character freezes for them |
 
 ## Keep-Alive
 
@@ -223,7 +224,7 @@ GhostWire changes traffic only through the backend you enable and only for the c
 
 Компактная панель поверх игры для удержания трафика по команде. GhostWire находит целевой процесс, собирает его UDP-сокеты и фильтрует только их через WinDivert, поэтому режимы действуют на игру и ни на что больше.
 
-Окно примерно 420x420, тёмное с оранжевым акцентом и оранжевым призраком, сворачивается в полосу 420x72. В шапке видны версия программы и автор, v33z10.
+Окно примерно 420x440, тёмное с оранжевым акцентом и оранжевым призраком, сворачивается в полосу 420x72. В шапке видны версия программы и автор, v33z10.
 
 ## Скриншоты
 
@@ -248,6 +249,7 @@ GhostWire changes traffic only through the backend you enable and only for the c
 - **Глобальные хоткеи.** Клавиатура и кнопки мыши, строгий режим включён.
 - **Поверх всех окон** и мини-режим в один клик.
 - **Автоматическое повышение прав.** При запуске GhostWire сразу запрашивает права администратора, чтобы управление трафиком работало без лишних шагов; при отказе панель открывается и объясняет, чего не хватает.
+- **Только один экземпляр.** Повторный запуск не создаёт второй фильтр трафика.
 - **Звуки.** Отдельные звуки запуска и остановки, прослушивание, сброс.
 - **English и Русский** с мгновенным переключением.
 - **Живая диагностика.** Нижняя строка показывает процесс, число сокетов и счётчики `удержано/всего`.
@@ -264,7 +266,7 @@ GhostWire changes traffic only through the backend you enable and only for the c
 
 4. Каждый подходящий пакет возвращается в стек, кроме удерживаемого направления:
    - `Freeze` отбрасывает входящие: клиент не получает обновления сервера, соперники замирают у вас на экране, а ваш ввод продолжает доходить.
-   - `Teleport` отбрасывает исходящие: сервер не получает ввод, для других вы замираете, но их движение видите.
+   - `Teleport` отбрасывает исходящие: сервер не получает ввод, ваш персонаж замирает для других, но их движение вы видите. Keep-Alive выше ~200 пропускает пакеты движения и ослабляет эффект.
 5. Пакеты читаются и возвращаются по одному через стабильный путь pydivert. Поток-монитор раз в две секунды обновляет порты и переоткрывает handle только при полной смене набора портов.
 6. Пакеты указанного размера Keep-Alive всегда проходят.
 
@@ -316,7 +318,7 @@ python main.py
 | Режим | Что отбрасывается | Что видите вы | Что видят другие |
 | --- | --- | --- | --- |
 | Freeze | Входящие | Соперники останавливаются | Вы двигаетесь как обычно |
-| Teleport | Исходящие | Соперники продолжают двигаться | Вы выглядите застывшим |
+| Teleport | Исходящие | Чужие у вас двигаются | Ваш персонаж замирает для них |
 
 ## Keep-Alive
 

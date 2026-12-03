@@ -64,6 +64,18 @@ class DashboardView(ctk.CTkFrame):
         self.mode_control.grid(row=0, column=0, sticky="ew")
         add_tooltip(self.mode_control, ui, lambda: ui.t(f"mode.{self.mode_control.value}_hint"))
 
+        self.mode_hint = ctk.CTkLabel(
+            self,
+            text="",
+            font=ui.theme.font(10),
+            text_color=ui.color("text_faint"),
+            anchor="w",
+            justify="left",
+            height=16,
+            wraplength=396,
+        )
+        self.mode_hint.grid(row=1, column=0, sticky="w", pady=(2, 0))
+
         self._build_status()
         self._build_action()
         self._build_settings()
@@ -73,7 +85,7 @@ class DashboardView(ctk.CTkFrame):
     def _build_status(self) -> None:
         ui = self.ui
         card = Card(self, ui, padding=(10, 7))
-        card.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        card.grid(row=2, column=0, sticky="ew", pady=(6, 0))
         body = card.content
         body.grid_columnconfigure(1, weight=1)
 
@@ -121,7 +133,7 @@ class DashboardView(ctk.CTkFrame):
             compound="left",
             command=self.app.toggle_session,
         )
-        self.action_button.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        self.action_button.grid(row=3, column=0, sticky="ew", pady=(6, 0))
 
     # ------------------------------------------------------------- settings
     def _row_shell(self, parent, row: int, icon: str) -> tuple[ctk.CTkFrame, ctk.CTkLabel]:
@@ -144,7 +156,7 @@ class DashboardView(ctk.CTkFrame):
     def _build_settings(self) -> None:
         ui = self.ui
         card = Card(self, ui, padding=(10, 2))
-        card.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        card.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         body = card.content
         body.grid_columnconfigure(0, weight=1)
 
@@ -289,7 +301,7 @@ class DashboardView(ctk.CTkFrame):
     def _build_network_bar(self) -> None:
         ui = self.ui
         bar = ctk.CTkFrame(self, fg_color="transparent")
-        bar.grid(row=4, column=0, sticky="ew", pady=(6, 0))
+        bar.grid(row=5, column=0, sticky="ew", pady=(6, 0))
         bar.grid_columnconfigure(1, weight=1)
         self.network_icon = ctk.CTkLabel(
             bar, text="", image=ui.icon("shield", 13, ui.color("text_faint")), width=15
@@ -298,10 +310,10 @@ class DashboardView(ctk.CTkFrame):
         self.network_text = ctk.CTkLabel(
             bar,
             text="",
-            font=ui.theme.font(9, mono=True),
+            font=ui.theme.font(13, "bold"),
             text_color=ui.color("text_faint"),
             anchor="w",
-            height=14,
+            height=22,
         )
         self.network_text.grid(row=0, column=1, sticky="w", padx=(6, 6))
         self.elevate_button = ctk.CTkButton(
@@ -365,6 +377,7 @@ class DashboardView(ctk.CTkFrame):
                 )
 
         self.mode_control.set_value(settings.mode)
+        self.mode_hint.configure(text=ui.t(f"mode.{settings.mode}_hint"))
         mode = Mode.coerce(settings.mode)
         if self._changed("mode", mode.value):
             self.mode_control.restyle()

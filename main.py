@@ -44,9 +44,43 @@ def _configure_logging() -> None:
         pass
 
 
+def _acquire_instance_lock():
+    """One GhostWire at a time; waits briefly so UAC relaunch can take over."""
+    if sys.platform != "win32":
+        return object()
+    import ctypes
+    import time
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    for _ in range(30):
+        handle = kernel32.CreateMutexW(None, False, "Local\\GhostWireSingleton")
+        if not handle:
+            return None
+        if kernel32.GetLastError() != 183:  # ERROR_ALREADY_EXISTS
+            return handle
+        kernel32.CloseHandle(handle)
+        time.sleep(0.1)
+    return None
+
+
 def main() -> int:
     _configure_logging()
     log = logging.getLogger("ghostwire")
+
+    instance = _acquire_instance_lock()
+    if instance is None:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(
+            None,
+            "GhostWire is already running. Use the existing window.",
+            "GhostWire",
+            0x40,
+        )
+        return 0
 
     try:
         from ui.app import GhostWireApp

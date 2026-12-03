@@ -3,10 +3,7 @@
   "theme": "dark",
   "mode": "freeze",
   "keepalive_enabled": false,
-  "keepalive_bytes": [
-    "0x1F 0x2B",
-    "0x04 0x00"
-  ],
+  "keepalive_size": 180,
   "auto_shutdown_enabled": false,
   "auto_shutdown_seconds": 15,
   "hotkey_enabled": true,
@@ -18,6 +15,6 @@
   "sound_deactivation_enabled": true,
   "sound_deactivation_path": "C:\\WINDOWS\\Media\\Windows Ding.wav",
   "network_module": "process",
-  "network_process": "RobloxPlayerBeta.exe",
+  "network_process": "RobloxPlayerBeta.exe, Windows10Universal.exe",
   "window_geometry": ""
 }

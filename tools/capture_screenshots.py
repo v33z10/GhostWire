@@ -42,27 +42,24 @@ def main() -> None:
     pump(40)
     shot("screenshot-control-dark.png")
     app.set_language("ru")
-    pump(25)
-    shot("screenshot-control-dark-ru.png")
-    app.set_theme("light")
-    pump(25)
-    shot("screenshot-control-light.png")
+    pump(30)
+    shot("screenshot-control-ru.png")
+    app.set_language("en")
+    pump(20)
+
     app.show_view("settings")
     pump(30)
-    shot("screenshot-settings-light.png")
-    app.set_theme("dark")
-    app.set_language("en")
-    pump(25)
-    shot("screenshot-settings-dark.png")
+    shot("screenshot-settings.png")
     app.show_view("control")
     pump(15)
+
     app.set_mini(True)
     pump(25)
     shot("screenshot-mini.png")
     app.set_mini(False)
     pump(15)
 
-    from ui.dialogs import HotkeyDialog, KeepAliveDialog
+    from ui.dialogs import HotkeyDialog, ProcessPickerDialog
 
     dialog = HotkeyDialog(app, app, ["ctrl", "shift", "g"], on_saved=lambda combo: None)
     dialog.attributes("-topmost", True)
@@ -71,10 +68,10 @@ def main() -> None:
     dialog.close()
     pump(10)
 
-    dialog = KeepAliveDialog(app, app, ["0x1F 0x2B", "0x04 0x00"], on_saved=lambda patterns: None)
+    dialog = ProcessPickerDialog(app, app, on_picked=lambda name: None)
     dialog.attributes("-topmost", True)
     pump(25)
-    shot("screenshot-dialog-keepalive.png", dialog)
+    shot("screenshot-dialog-process.png", dialog)
     dialog.close()
     pump(10)
 

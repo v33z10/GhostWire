@@ -1,4 +1,4 @@
-"""GhostWire application shell: compact panel, mini mode and service wiring."""
+"""GhostWire application shell: flat dark panel, mini mode and services."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from core.platform import is_admin, relaunch_as_admin
 from hotkeys.listener import HotkeyEngine
 from hotkeys.model import canonical, ordered_tokens, parse_combo
 from locales import I18n, LOCALES_DIR
-from ui.dialogs import HotkeyDialog, KeepAliveDialog
+from ui.dialogs import AdminDialog, HotkeyDialog, ProcessPickerDialog
 from ui.icons import IconManager
 from ui.theme import SIZE_DISPLAY, SIZE_SMALL, SIZE_TINY, Theme
 from ui.views import DashboardView, SettingsView
@@ -31,26 +31,31 @@ LOG = logging.getLogger(__name__)
 
 __all__ = ["GhostWireApp"]
 
-WINDOW_WIDTH = 460
-DEFAULT_HEIGHT = 520
-MIN_HEIGHT = 505
-MINI_HEIGHT = 78
+WINDOW_WIDTH = 440
+DEFAULT_HEIGHT = 500
+MIN_HEIGHT = 460
+MINI_HEIGHT = 76
 
 _GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]\d+)([+-]\d+)$")
 
 
+def _clock(seconds: float) -> str:
+    total = max(0, int(seconds + 0.999))
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.1.0"
+    VERSION = "1.2.0"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
         self.settings = self._config.load()
-        self._theme = Theme(self.settings.theme)
+        self._theme = Theme()
 
-        ctk.set_appearance_mode(self.settings.theme)
+        ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
 
-        super().__init__(fg_color=self._theme.pair("bg"))
+        super().__init__(fg_color=self._theme.color("bg"))
 
         self._i18n = I18n(LOCALES_DIR, language=self.settings.language)
         self.ui = Ui(self._theme, IconManager(), self._i18n)
@@ -71,6 +76,8 @@ class GhostWireApp(ctk.CTk):
         self._probe_at = 0.0
         self._probe_pids: set[int] = set()
         self._probe_ports: set[int] = set()
+        self._session_started = 0.0
+        self._no_packet_warned = False
 
         self._configure_window()
         self._build_ui()
@@ -79,14 +86,12 @@ class GhostWireApp(ctk.CTk):
 
         self.after(20, self._drain_actions)
         self.after(120, self._tick)
+        self.after(120, self._fit_height)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ------------------------------------------------------------- services
     def _make_network(self):
-        return create_network_module(
-            self.settings.network_module,
-            self.settings.process_names(),
-        )
+        return create_network_module(self.settings.network_module, self.settings.process_names())
 
     @property
     def controller(self) -> Controller:
@@ -101,28 +106,30 @@ class GhostWireApp(ctk.CTk):
         self.title("GhostWire")
         geometry = self.settings.window_geometry or f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}"
         match = _GEOMETRY_RE.match(geometry)
+        x = y = 0
         if match and int(match.group(1)) == WINDOW_WIDTH:
-            height = max(MIN_HEIGHT, min(1000, int(match.group(2))))
-            geometry = f"{WINDOW_WIDTH}x{height}{match.group(3)}{match.group(4)}"
+            height = max(MIN_HEIGHT, min(900, int(match.group(2))))
+            x, y = int(match.group(3)), int(match.group(4))
+            geometry = f"{WINDOW_WIDTH}x{height}+{x}+{y}"
         else:
             geometry = f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}"
         self.geometry(geometry)
         self.minsize(WINDOW_WIDTH, MIN_HEIGHT)
-        self.resizable(False, True)
+        self.resizable(False, False)
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
         icon_path = Path(__file__).resolve().parent.parent / "assets" / "app.ico"
         if icon_path.is_file():
             try:
                 self.iconbitmap(str(icon_path))
-            except Exception:  # pragma: no cover - icon is cosmetic
+            except Exception:  # pragma: no cover
                 LOG.debug("window icon could not be applied", exc_info=True)
 
     def _build_ui(self) -> None:
         self._build_header()
 
         host = ctk.CTkFrame(self, fg_color="transparent")
-        host.grid(row=1, column=0, sticky="nsew", padx=14, pady=(4, 12))
+        host.grid(row=1, column=0, sticky="nsew", padx=12, pady=(2, 10))
         host.grid_columnconfigure(0, weight=1)
         host.grid_rowconfigure(0, weight=1)
         self._host = host
@@ -138,29 +145,30 @@ class GhostWireApp(ctk.CTk):
 
     def _build_header(self) -> None:
         ui = self.ui
-        header = ctk.CTkFrame(self, fg_color="transparent", height=48)
-        header.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 2))
+        header = ctk.CTkFrame(self, fg_color="transparent", height=46)
+        header.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 4))
         header.grid_columnconfigure(1, weight=1)
         header.grid_propagate(False)
         self._header = header
 
-        self.brand_chip = IconButton(
+        self.brand_chip = ctk.CTkButton(
             header,
-            ui,
-            "logo",
-            button_size=28,
-            tint=ui.pair("accent"),
+            text="",
+            image=ui.icon("logo", 16, ui.color("accent")),
+            width=28,
+            height=28,
+            corner_radius=7,
+            fg_color=ui.color("accent_soft"),
+            hover_color=ui.color("surface_high"),
             command=lambda: self.show_view("control"),
-            tooltip=lambda: ui.t("app.title"),
         )
-        self.brand_chip.configure(fg_color=ui.pair("accent_soft"), hover_color=ui.pair("accent_soft"))
         self.brand_chip.grid(row=0, column=0, sticky="w")
 
         self.brand_label = ctk.CTkLabel(
             header,
             text="GhostWire",
             font=ui.theme.font(15, "bold", display=True),
-            text_color=ui.pair("text"),
+            text_color=ui.color("text"),
             anchor="w",
         )
         self.brand_label.grid(row=0, column=1, sticky="w", padx=(8, 0))
@@ -176,17 +184,6 @@ class GhostWireApp(ctk.CTk):
             tooltip=lambda: ui.t("header.mini"),
         )
         self.mini_button.pack(side="left", padx=(0, 1))
-        self.theme_button = IconButton(
-            actions,
-            ui,
-            "contrast",
-            button_size=28,
-            command=self.toggle_theme,
-            tooltip=lambda: ui.t(
-                "theme.toggle_light" if self.settings.theme == "dark" else "theme.toggle_dark"
-            ),
-        )
-        self.theme_button.pack(side="left", padx=(0, 1))
         self.nav_button = IconButton(
             actions,
             ui,
@@ -211,14 +208,14 @@ class GhostWireApp(ctk.CTk):
         self._mini_bar = bar
 
         self._mini_dot = ctk.CTkLabel(
-            bar, text="", image=ui.icon("dot", 11, ui.pair("text_faint")), width=13
+            bar, text="", image=ui.icon("dot", 11, ui.color("text_faint")), width=13
         )
         self._mini_dot.grid(row=0, column=0, sticky="w")
         self._mini_status = ctk.CTkLabel(
             bar,
             text="",
-            font=ui.theme.font(SIZE_DISPLAY - 10, "bold", display=True),
-            text_color=ui.pair("text"),
+            font=ui.theme.font(SIZE_DISPLAY - 8, "bold", display=True),
+            text_color=ui.color("text"),
             anchor="w",
         )
         self._mini_status.grid(row=0, column=1, sticky="w", padx=(7, 8))
@@ -226,16 +223,15 @@ class GhostWireApp(ctk.CTk):
             bar,
             text="",
             font=ui.theme.font(SIZE_TINY),
-            text_color=ui.pair("text_muted"),
+            text_color=ui.color("text_muted"),
             anchor="w",
         )
         self._mini_mode.grid(row=0, column=2, sticky="w")
-
         self._mini_timer = ctk.CTkLabel(
             bar,
             text="",
             font=ui.theme.font(SIZE_SMALL, mono=True),
-            text_color=ui.pair("text_muted"),
+            text_color=ui.color("accent"),
             anchor="e",
         )
         self._mini_timer.grid(row=0, column=3, sticky="e", padx=(6, 10))
@@ -245,7 +241,7 @@ class GhostWireApp(ctk.CTk):
             text="",
             width=96,
             height=32,
-            corner_radius=9,
+            corner_radius=8,
             font=ui.theme.font(SIZE_SMALL, "bold", display=True),
             command=self.toggle_session,
         )
@@ -261,7 +257,7 @@ class GhostWireApp(ctk.CTk):
         self._mini_expand.grid(row=0, column=5, sticky="e", padx=(4, 0))
         bar.grid_remove()
 
-    # -------------------------------------------------------------- navigation
+    # ------------------------------------------------------------- navigation
     def show_view(self, name: str) -> None:
         if name == self._view_name:
             return
@@ -273,6 +269,7 @@ class GhostWireApp(ctk.CTk):
             self.settings_view.grid_remove()
             self.dashboard.grid()
             self.dashboard.refresh()
+            self.after(20, self._fit_height)
         self._view_name = name
         self._update_nav_button()
         self.dashboard.refresh()
@@ -282,10 +279,28 @@ class GhostWireApp(ctk.CTk):
 
     def _update_nav_button(self) -> None:
         if self._view_name == "settings":
-            self.nav_button.set_icon("chevron-left", self.ui.pair("text"))
+            self.nav_button.set_icon("chevron-left", self.ui.color("text"))
         else:
-            self.nav_button.set_icon("sliders", self.ui.pair("text_muted"))
-        self.nav_button.configure(command=lambda: self.show_view("control" if self._view_name == "settings" else "settings"))
+            self.nav_button.set_icon("sliders", self.ui.color("text_muted"))
+        self.nav_button.configure(
+            command=lambda: self.show_view("control" if self._view_name == "settings" else "settings")
+        )
+
+    def _fit_height(self) -> None:
+        """Size the window to its content so nothing can be clipped."""
+        if self._mini or self._view_name != "control":
+            return
+        try:
+            self.update_idletasks()
+            content = self.dashboard.winfo_reqheight()
+            header = self._header.winfo_reqheight() + 18
+            height = max(MIN_HEIGHT, min(900, header + content + 22))
+            geometry = self.geometry()
+            match = _GEOMETRY_RE.match(geometry)
+            x, y = (int(match.group(3)), int(match.group(4))) if match else (0, 0)
+            self.geometry(f"{WINDOW_WIDTH}x{height}+{x}+{y}")
+        except Exception:  # pragma: no cover
+            LOG.debug("height fit failed", exc_info=True)
 
     # ------------------------------------------------------------------- mini
     def set_mini(self, mini: bool) -> None:
@@ -293,8 +308,7 @@ class GhostWireApp(ctk.CTk):
             return
         geometry = self.geometry()
         match = _GEOMETRY_RE.match(geometry)
-        x = int(match.group(3)) if match else 0
-        y = int(match.group(4)) if match else 0
+        x, y = (int(match.group(3)), int(match.group(4))) if match else (0, 0)
 
         self._mini = mini
         if mini:
@@ -303,61 +317,69 @@ class GhostWireApp(ctk.CTk):
             self._host.grid_remove()
             self._mini_bar.grid()
             self.minsize(WINDOW_WIDTH, MINI_HEIGHT)
-            self.resizable(False, False)
             self.geometry(f"{WINDOW_WIDTH}x{MINI_HEIGHT}+{x}+{y}")
-            self.mini_button.configure(image=self.ui.icon("chevron-up", 16, self.ui.pair("text_muted")))
             self._refresh_mini()
         else:
             self._mini_bar.grid_remove()
             self._header.grid()
             self._host.grid()
             self.minsize(WINDOW_WIDTH, MIN_HEIGHT)
-            self.resizable(False, True)
             restore = self._saved_geometry or f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}"
             match = _GEOMETRY_RE.match(restore)
             if match:
                 self.geometry(f"{match.group(1)}x{match.group(2)}+{x}+{y}")
             else:
                 self.geometry(f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}+{x}+{y}")
-            self.mini_button.configure(image=self.ui.icon("chevron-down", 16, self.ui.pair("text_muted")))
+            self.after(20, self._fit_height)
             self.dashboard.refresh()
 
     def _refresh_mini(self) -> None:
         ui = self.ui
         active = self.controller.is_active
-        color = ui.pair("success") if active else ui.pair("text_muted")
+        color = ui.color("success") if active else ui.color("text_muted")
         self._mini_dot.configure(image=ui.icon("dot", 11, color))
         self._mini_status.configure(
             text=ui.t("status.active" if active else "status.idle"), text_color=color
         )
         self._mini_mode.configure(text=ui.t(f"mode.{self.controller.mode.value}"))
         remaining = self.controller.remaining_seconds() if active else None
-        if remaining is not None and self.settings.auto_shutdown_enabled:
-            self._mini_timer.configure(text=_clock(remaining))
-        else:
-            self._mini_timer.configure(text="")
+        self._mini_timer.configure(
+            text=_clock(remaining)
+            if remaining is not None and self.settings.auto_shutdown_enabled
+            else ""
+        )
         if active:
             self._mini_button.configure(
                 text=ui.t("action.stop"),
-                fg_color=ui.pair("danger"),
-                hover_color=ui.pair("danger_hover"),
-                text_color=("#FFFFFF", "#1A0B10"),
+                fg_color=ui.color("danger"),
+                hover_color=ui.color("danger_hover"),
+                text_color="#FFFFFF",
             )
         else:
             self._mini_button.configure(
                 text=ui.t("action.start"),
-                fg_color=ui.pair("accent"),
-                hover_color=ui.pair("accent_hover"),
-                text_color=("#FFFFFF", "#07110D"),
+                fg_color=ui.color("accent"),
+                hover_color=ui.color("accent_hover"),
+                text_color=ui.color("accent_text"),
             )
 
-    # ----------------------------------------------------------- controller ops
+    # ---------------------------------------------------------- controller ops
     def toggle_session(self) -> None:
         if self.controller.is_active:
             self.controller.stop("manual")
-        else:
-            self.controller.start()
+            self._refresh_views()
+            return
+        network = self.controller.network
+        if isinstance(network, ProcessUdpNetworkModule) and not is_admin():
+            self._show_admin_dialog()
+            return
+        if self.controller.start():
+            self._session_started = time.monotonic()
+            self._no_packet_warned = False
         self._refresh_views()
+
+    def _show_admin_dialog(self) -> None:
+        self._with_modal(lambda: self.wait_window(AdminDialog(self, self)))
 
     def set_mode(self, mode: str) -> None:
         self.settings.mode = Mode.coerce(mode).value
@@ -374,12 +396,19 @@ class GhostWireApp(ctk.CTk):
         self._save()
         self._refresh_views()
 
-    def set_keepalive_bytes(self, patterns: list[str]) -> None:
-        self.settings.keepalive_bytes = list(patterns)
-        self.controller.set_keepalive_bytes(self.settings.keepalive_bytes)
+    def set_keepalive_size(self, raw: str | int) -> None:
+        try:
+            value = int(str(raw).strip())
+        except (TypeError, ValueError):
+            value = 0
+        if not 1 <= value <= 500:
+            self.show_toast(self.ui.t("keepalive.invalid"), "warning")
+            self._refresh_views()
+            return
+        self.settings.keepalive_size = value
+        self.controller.set_keepalive_size(value)
         self._save()
         self._refresh_views()
-        self.show_toast(self.ui.t("keepalive.saved"), "success")
 
     def set_auto_enabled(self, enabled: bool) -> None:
         self.settings.auto_shutdown_enabled = bool(enabled)
@@ -401,7 +430,7 @@ class GhostWireApp(ctk.CTk):
         self._save()
         self._refresh_views()
 
-    # ------------------------------------------------------------------ network
+    # ----------------------------------------------------------------- network
     def set_network_module(self, key: str) -> None:
         key = "null" if key == "null" else "process"
         if key == self.settings.network_module:
@@ -425,6 +454,13 @@ class GhostWireApp(ctk.CTk):
         self._refresh_views()
         self.show_toast(self.ui.t("settings.saved"), "success")
 
+    def open_process_picker(self) -> None:
+        self._with_modal(
+            lambda: self.wait_window(
+                ProcessPickerDialog(self, self, on_picked=self.set_network_process)
+            )
+        )
+
     def _rebuild_network(self) -> None:
         if self.controller.is_active:
             self.controller.stop("module_change")
@@ -445,7 +481,7 @@ class GhostWireApp(ctk.CTk):
         if isinstance(module, ProcessUdpNetworkModule):
             try:
                 self._probe_pids, self._probe_ports = module.probe()
-            except Exception:  # noqa: BLE001 - endpoint table read
+            except Exception:  # noqa: BLE001
                 LOG.debug("process probe failed", exc_info=True)
                 self._probe_pids, self._probe_ports = set(), set()
         else:
@@ -461,7 +497,7 @@ class GhostWireApp(ctk.CTk):
             return {"text": ui.t("network.admin_required"), "kind": "warning", "elevate": True}
 
         pids, ports = self._probe()
-        primary = module.process_names[0] if module.process_names else self.settings.network_process
+        primary = module.active_process_name()
         if not pids:
             return {
                 "text": ui.t("network.process_missing", process=primary),
@@ -470,6 +506,18 @@ class GhostWireApp(ctk.CTk):
             }
         if not ports:
             return {"text": ui.t("network.waiting_match"), "kind": "muted", "elevate": False}
+        if self.controller.is_active:
+            return {
+                "text": ui.t(
+                    "network.holding",
+                    process=primary,
+                    sockets=len(ports),
+                    held=module.packets_held,
+                    seen=module.packets_seen,
+                ),
+                "kind": "ok",
+                "elevate": False,
+            }
         return {
             "text": ui.t("network.ready", process=primary, count=len(ports)),
             "kind": "ok",
@@ -482,14 +530,18 @@ class GhostWireApp(ctk.CTk):
             return
         if relaunch_as_admin():
             self._save()
-            try:
-                if self.controller.is_active:
-                    self.controller.stop("elevate")
-                self._hotkeys.stop()
-            finally:
-                self.destroy()
+            # Leave the modal nested loop before tearing the window down.
+            self.after(150, self._exit_for_elevation)
             return
         self.show_toast(self.ui.t("error.elevation"), "error")
+
+    def _exit_for_elevation(self) -> None:
+        try:
+            if self.controller.is_active:
+                self.controller.stop("elevate")
+            self._hotkeys.stop()
+        finally:
+            self.destroy()
 
     # --------------------------------------------------------------- hotkeys
     def _bind_hotkeys(self) -> None:
@@ -561,19 +613,6 @@ class GhostWireApp(ctk.CTk):
         dialog = HotkeyDialog(self, self, self.hotkey_tokens(), on_saved=self.set_hotkey)
         self.wait_window(dialog)
 
-    # ------------------------------------------------------------- keep-alive
-    def open_keepalive_dialog(self) -> None:
-        self._with_modal(self._show_keepalive_dialog)
-
-    def _show_keepalive_dialog(self) -> None:
-        dialog = KeepAliveDialog(
-            self,
-            self,
-            list(self.settings.keepalive_bytes),
-            on_saved=self.set_keepalive_bytes,
-        )
-        self.wait_window(dialog)
-
     def _with_modal(self, opener: Callable[[], None]) -> None:
         self._modal_open = True
         was_enabled = self.settings.hotkey_enabled
@@ -630,7 +669,7 @@ class GhostWireApp(ctk.CTk):
         self.set_sound_path(kind, default)
         self.show_toast(self.ui.t("sounds.reset"), "info")
 
-    # -------------------------------------------------------------- appearance
+    # -------------------------------------------------------------- language
     def set_language(self, code: str) -> None:
         if not self._i18n.set_language(code):
             return
@@ -638,24 +677,12 @@ class GhostWireApp(ctk.CTk):
         self._save()
         self._retranslate()
 
-    def set_theme(self, mode: str) -> None:
-        mode = "light" if mode == "light" else "dark"
-        if mode == self.settings.theme:
-            return
-        self.settings.theme = mode
-        self._theme.set_mode(mode)
-        ctk.set_appearance_mode(mode)
-        self._save()
-        self._refresh_views()
-
-    def toggle_theme(self) -> None:
-        self.set_theme("light" if self.settings.theme == "dark" else "dark")
-
     def _retranslate(self) -> None:
         self.dashboard.retranslate()
         self.settings_view.retranslate()
         self._refresh_mini()
         self._refresh_views()
+        self.after(20, self._fit_height)
 
     # ------------------------------------------------------------------ events
     def _on_controller_event(self, event: tuple[str, dict[str, Any]]) -> None:
@@ -665,7 +692,7 @@ class GhostWireApp(ctk.CTk):
                 self.ui.t("toast.activated", mode=self.ui.t(f"mode.{payload.get('mode', 'freeze')}")),
                 "success",
             )
-        elif kind == "deactivated" and payload.get("reason") != "auto":
+        elif kind == "deactivated" and payload.get("reason") not in {"auto", "module"}:
             self.show_toast(self.ui.t("toast.deactivated"), "info")
         elif kind == "auto_stopped":
             self.show_toast(self.ui.t("toast.auto_stopped"), "warning")
@@ -689,7 +716,7 @@ class GhostWireApp(ctk.CTk):
                 self.settings_view.refresh()
             if self._mini:
                 self._refresh_mini()
-        except Exception:  # pragma: no cover - a rendering glitch must not kill the app
+        except Exception:  # pragma: no cover
             LOG.exception("view refresh failed")
 
     def show_toast(self, text: str, kind: str = "info") -> None:
@@ -697,7 +724,7 @@ class GhostWireApp(ctk.CTk):
             return
         try:
             Toast(self, self.ui, text, kind)
-        except Exception:  # pragma: no cover - toasts are cosmetic
+        except Exception:  # pragma: no cover
             LOG.exception("toast failed")
 
     # ------------------------------------------------------------------- loop
@@ -712,13 +739,14 @@ class GhostWireApp(ctk.CTk):
                 break
             try:
                 callback()
-            except Exception:  # pragma: no cover - keep the pump alive
+            except Exception:  # pragma: no cover
                 LOG.exception("queued action failed")
         self.after(20, self._drain_actions)
 
     def _tick(self) -> None:
         try:
             self.controller.tick()
+            self._check_packet_flow()
             if self._mini:
                 self._refresh_mini()
             elif self._view_name == "control":
@@ -726,6 +754,18 @@ class GhostWireApp(ctk.CTk):
         except Exception:  # pragma: no cover
             LOG.exception("tick failed")
         self.after(250, self._tick)
+
+    def _check_packet_flow(self) -> None:
+        module = self.controller.network
+        if not self.controller.is_active or not isinstance(module, ProcessUdpNetworkModule):
+            return
+        if self._no_packet_warned or not self._session_started:
+            return
+        if time.monotonic() - self._session_started < 3.0:
+            return
+        if module.packets_seen == 0:
+            self._no_packet_warned = True
+            self.show_toast(self.ui.t("network.no_packets"), "warning")
 
     # ---------------------------------------------------------------- persist
     def _save(self) -> None:
@@ -751,8 +791,3 @@ class GhostWireApp(ctk.CTk):
         finally:
             self._audio.stop_all()
             self.destroy()
-
-
-def _clock(seconds: float) -> str:
-    total = max(0, int(seconds + 0.999))
-    return f"{total // 60:02d}:{total % 60:02d}"

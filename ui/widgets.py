@@ -1,9 +1,4 @@
-"""Reusable interface primitives for the compact panel.
-
-Widgets receive a :class:`Ui` bundle (theme + icons + translator) and use
-CustomTkinter ``(light, dark)`` colour tuples, so switching appearance is a
-single ``set_appearance_mode`` call instead of a rebuild.
-"""
+"""Interface primitives for the flat dark panel."""
 
 from __future__ import annotations
 
@@ -14,27 +9,28 @@ import customtkinter as ctk
 
 from locales import I18n
 from ui.icons import IconManager
-from ui.theme import SIZE_BODY, SIZE_HEADING, SIZE_SMALL, Theme
+from ui.theme import SIZE_BODY, SIZE_HEADING, SIZE_SMALL, SIZE_TINY, Theme
 
 __all__ = [
     "Ui",
     "Tooltip",
     "TextBinder",
     "Card",
-    "Tile",
     "IconChip",
     "IconButton",
     "SegmentedControl",
     "SwitchRow",
     "section_title",
     "Toast",
+    "mini_switch",
+    "separator",
     "add_tooltip",
 ]
 
 
 @dataclass
 class Ui:
-    """Small service locator handed to every view and dialog."""
+    """Small service locator handed to views and dialogs."""
 
     theme: Theme
     icons: IconManager
@@ -43,10 +39,10 @@ class Ui:
     def t(self, key: str, **kwargs: object) -> str:
         return self.i18n.t(key, **kwargs)
 
-    def pair(self, attribute: str) -> tuple[str, str]:
-        return self.theme.pair(attribute)
+    def color(self, attribute: str) -> str:
+        return self.theme.color(attribute)
 
-    def icon(self, name: str, size: int = 18, color: str | tuple[str, str] | None = None):
+    def icon(self, name: str, size: int = 16, color: str | None = None):
         return self.icons.get(name, size, color)
 
 
@@ -71,13 +67,11 @@ class TextBinder:
         }
         try:
             widget.configure(**{attribute: self._ui.t(key, **resolved)})
-        except Exception:  # pragma: no cover - widget destroyed during a language switch
+        except Exception:  # pragma: no cover - destroyed during a language switch
             pass
 
 
 class Tooltip:
-    """Minimal hover tooltip that follows the active theme."""
-
     def __init__(self, widget, ui: Ui, text: str | Callable[[], str], delay: int = 420) -> None:
         self._widget = widget
         self._ui = ui
@@ -116,27 +110,29 @@ class Tooltip:
             pass
         frame = ctk.CTkFrame(
             window,
-            fg_color=self._ui.pair("surface_high"),
-            corner_radius=8,
+            fg_color=self._ui.color("surface_high"),
+            corner_radius=6,
             border_width=1,
-            border_color=self._ui.pair("border"),
+            border_color=self._ui.color("border_strong"),
         )
         frame.pack(fill="both", expand=True)
         ctk.CTkLabel(
             frame,
             text=text,
             font=self._ui.theme.font(SIZE_SMALL),
-            text_color=self._ui.pair("text"),
+            text_color=self._ui.color("text"),
             justify="left",
-            wraplength=260,
+            wraplength=250,
         ).pack(padx=9, pady=6)
         window.update_idletasks()
-        x = self._widget.winfo_pointerx() + 12
-        y = self._widget.winfo_pointery() + 16
-        width = window.winfo_reqwidth()
-        height = window.winfo_reqheight()
-        x = min(x, window.winfo_screenwidth() - width - 8)
-        y = min(y, window.winfo_screenheight() - height - 8)
+        x = min(
+            self._widget.winfo_pointerx() + 12,
+            window.winfo_screenwidth() - window.winfo_reqwidth() - 8,
+        )
+        y = min(
+            self._widget.winfo_pointery() + 16,
+            window.winfo_screenheight() - window.winfo_reqheight() - 8,
+        )
         window.geometry(f"+{x}+{y}")
         self._window = window
         self._fade(window, 0.0, 0.96)
@@ -168,15 +164,13 @@ def add_tooltip(widget, ui: Ui, text) -> Tooltip:
 
 
 class Card(ctk.CTkFrame):
-    """Rounded surface with a padded content area."""
-
-    def __init__(self, master, ui: Ui, padding: tuple[int, int] = (14, 12), **kwargs) -> None:
+    def __init__(self, master, ui: Ui, padding: tuple[int, int] = (12, 10), **kwargs) -> None:
         super().__init__(
             master,
-            fg_color=ui.pair("surface"),
-            corner_radius=16,
+            fg_color=ui.color("surface"),
+            corner_radius=12,
             border_width=1,
-            border_color=ui.pair("border"),
+            border_color=ui.color("border"),
             **kwargs,
         )
         self._ui = ui
@@ -185,7 +179,7 @@ class Card(ctk.CTkFrame):
 
 
 class IconChip(ctk.CTkFrame):
-    """Soft-tinted rounded square holding a single icon."""
+    """Rounded square with a tinted icon, used as row/section marker."""
 
     def __init__(
         self,
@@ -193,83 +187,29 @@ class IconChip(ctk.CTkFrame):
         ui: Ui,
         icon: str,
         accent: str = "accent",
-        size: int = 28,
-        icon_size: int = 15,
+        size: int = 26,
+        icon_size: int = 14,
     ) -> None:
         super().__init__(
             master,
             width=size,
             height=size,
-            corner_radius=9,
-            fg_color=ui.pair(f"{accent}_soft"),
+            corner_radius=7,
+            fg_color=ui.color(f"{accent}_soft") if accent == "accent" else ui.color("surface_high"),
             border_width=0,
         )
         self.grid_propagate(False)
-        self._ui = ui
-        self._icon = icon
-        self._accent = accent
-        self._icon_size = icon_size
         self.label = ctk.CTkLabel(
-            self, text="", image=ui.icon(icon, icon_size, ui.pair(accent)), width=size, height=size
+            self,
+            text="",
+            image=ui.icon(icon, icon_size, ui.color(accent)),
+            width=size,
+            height=size,
         )
         self.label.place(relx=0.5, rely=0.5, anchor="center")
 
-    def set(self, icon: str | None = None, accent: str | None = None) -> None:
-        if icon:
-            self._icon = icon
-        if accent:
-            self._accent = accent
-        self.configure(fg_color=self._ui.pair(f"{self._accent}_soft"))
-        self.label.configure(image=self._ui.icon(self._icon, self._icon_size, self._ui.pair(self._accent)))
-
-
-class Tile(ctk.CTkFrame):
-    """Compact settings tile: icon chip, title and a control slot."""
-
-    def __init__(
-        self,
-        master,
-        ui: Ui,
-        icon: str,
-        title_key: str,
-        accent: str = "accent",
-        height: int = 78,
-    ) -> None:
-        super().__init__(
-            master,
-            fg_color=ui.pair("surface"),
-            corner_radius=14,
-            border_width=1,
-            border_color=ui.pair("border"),
-            height=height,
-        )
-        self.grid_propagate(False)
-        self._ui = ui
-        self._title_key = title_key
-        self.grid_columnconfigure(1, weight=1)
-
-        self.chip = IconChip(self, ui, icon, accent)
-        self.chip.grid(row=0, column=0, sticky="w", padx=(11, 9), pady=10)
-
-        self.title = ctk.CTkLabel(
-            self,
-            text=ui.t(title_key),
-            font=ui.theme.font(SIZE_BODY, "bold"),
-            text_color=ui.pair("text"),
-            anchor="w",
-        )
-        self.title.grid(row=0, column=1, sticky="w")
-
-        self.slot = ctk.CTkFrame(self, fg_color="transparent")
-        self.slot.grid(row=0, column=2, sticky="e", padx=(4, 11), pady=8)
-
-    def retranslate(self) -> None:
-        self.title.configure(text=self._ui.t(self._title_key))
-
 
 class IconButton(ctk.CTkButton):
-    """Square, icon-only button with hover surface and optional tooltip."""
-
     def __init__(
         self,
         master,
@@ -279,7 +219,7 @@ class IconButton(ctk.CTkButton):
         size: int = 16,
         button_size: int = 28,
         tooltip: str | Callable[[], str] | None = None,
-        tint: tuple[str, str] | None = None,
+        tint: str | None = None,
     ) -> None:
         self._ui = ui
         self._icon_name = icon
@@ -288,44 +228,42 @@ class IconButton(ctk.CTkButton):
         super().__init__(
             master,
             text="",
-            image=ui.icon(icon, size, tint or ui.pair("text_muted")),
+            image=ui.icon(icon, size, tint or ui.color("text_muted")),
             width=button_size,
             height=button_size,
-            corner_radius=8,
+            corner_radius=7,
             fg_color="transparent",
-            hover_color=ui.pair("surface_high"),
+            hover_color=ui.color("surface_high"),
             border_width=0,
             command=command,
         )
         if tooltip:
             add_tooltip(self, ui, tooltip)
 
-    def set_icon(self, name: str, tint: tuple[str, str] | None = None) -> None:
+    def set_icon(self, name: str, tint: str | None = None) -> None:
         self._icon_name = name
         if tint is not None:
             self._tint = tint
-        self.configure(
-            image=self._ui.icon(name, self._icon_size, self._tint or self._ui.pair("text_muted"))
-        )
+        self.configure(image=self._ui.icon(name, self._icon_size, self._tint or self._ui.color("text_muted")))
 
 
 class SegmentedControl(ctk.CTkFrame):
-    """Two-or-more option switch with per-option icon, label and accent."""
+    """Mode switch with two options, orange selection."""
 
     def __init__(
         self,
         master,
         ui: Ui,
-        options: Sequence[tuple[str, str, str, str]],
+        options: Sequence[tuple[str, str, str]],
         value: str,
         command: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(
             master,
-            fg_color=ui.pair("surface_alt"),
-            corner_radius=11,
+            fg_color=ui.color("surface"),
+            corner_radius=10,
             border_width=1,
-            border_color=ui.pair("border"),
+            border_color=ui.color("border"),
         )
         self._ui = ui
         self._segments = list(options)
@@ -333,20 +271,20 @@ class SegmentedControl(ctk.CTkFrame):
         self._command = command
         self._buttons: dict[str, ctk.CTkButton] = {}
 
-        for column, (key, _text_key, icon, _accent) in enumerate(self._segments):
+        for column, (key, _text_key, icon) in enumerate(self._segments):
             self.grid_columnconfigure(column, weight=1)
             button = ctk.CTkButton(
                 self,
                 text="",
-                image=ui.icon(icon, 15, ui.pair("text_muted")),
+                image=ui.icon(icon, 14, ui.color("text_muted")),
                 compound="left",
                 height=30,
-                corner_radius=8,
+                corner_radius=7,
                 border_width=0,
                 fg_color="transparent",
-                hover_color=ui.pair("surface"),
-                text_color=ui.pair("text_muted"),
-                font=ui.theme.font(SIZE_SMALL, "bold"),
+                hover_color=ui.color("surface_alt"),
+                text_color=ui.color("text_muted"),
+                font=ui.theme.font(SIZE_BODY, "bold"),
                 command=lambda key=key: self._select(key, notify=True),
             )
             button.grid(row=0, column=column, padx=3, pady=3, sticky="ew")
@@ -374,22 +312,46 @@ class SegmentedControl(ctk.CTkFrame):
         self.restyle()
 
     def restyle(self) -> None:
-        for key, text_key, icon, accent in self._segments:
+        for key, text_key, icon in self._segments:
             button = self._buttons[key]
             selected = key == self._value
             button.configure(
                 text=self._ui.t(text_key),
-                fg_color=self._ui.pair(f"{accent}_soft") if selected else "transparent",
-                text_color=self._ui.pair(accent) if selected else self._ui.pair("text_muted"),
-                hover_color=self._ui.pair(f"{accent}_soft") if selected else self._ui.pair("surface"),
+                fg_color=self._ui.color("accent_soft") if selected else "transparent",
+                text_color=self._ui.color("accent") if selected else self._ui.color("text_muted"),
+                hover_color=self._ui.color("accent_soft")
+                if selected
+                else self._ui.color("surface_alt"),
                 image=self._ui.icon(
-                    icon, 15, self._ui.pair(accent) if selected else self._ui.pair("text_muted")
+                    icon,
+                    14,
+                    self._ui.color("accent") if selected else self._ui.color("text_muted"),
                 ),
             )
 
 
+def mini_switch(master, ui: Ui, variable: ctk.BooleanVar, command: Callable[[], None] | None = None):
+    return ctk.CTkSwitch(
+        master,
+        text="",
+        width=36,
+        height=20,
+        switch_width=36,
+        switch_height=20,
+        corner_radius=10,
+        fg_color=ui.color("border_strong"),
+        progress_color=ui.color("accent"),
+        button_color=ui.color("switch_knob"),
+        button_hover_color=ui.color("switch_knob"),
+        command=command,
+        onvalue=True,
+        offvalue=False,
+        variable=variable,
+    )
+
+
 class SwitchRow(ctk.CTkFrame):
-    """Label + hint on the left, switch on the right; the label is clickable."""
+    """Label (+ optional hint) on the left, switch on the right."""
 
     def __init__(
         self,
@@ -405,14 +367,13 @@ class SwitchRow(ctk.CTkFrame):
         self._ui = ui
         self._command = command
         self._var = ctk.BooleanVar(value=bool(value))
-
         self.grid_columnconfigure(0, weight=1)
+
         text_column = 0
         if icon:
-            self._icon = ctk.CTkLabel(
-                self, text="", image=ui.icon(icon, 16, ui.pair("text_muted")), width=20
-            )
-            self._icon.grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 8))
+            ctk.CTkLabel(
+                self, text="", image=ui.icon(icon, 15, ui.color("text_muted")), width=20
+            ).grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 8))
             text_column = 1
             self.grid_columnconfigure(1, weight=1)
 
@@ -420,7 +381,7 @@ class SwitchRow(ctk.CTkFrame):
             self,
             text="",
             font=ui.theme.font(SIZE_BODY),
-            text_color=ui.pair("text"),
+            text_color=ui.color("text"),
             anchor="w",
         )
         self.label.grid(row=0, column=text_column, sticky="w")
@@ -430,8 +391,8 @@ class SwitchRow(ctk.CTkFrame):
             self.hint = ctk.CTkLabel(
                 self,
                 text="",
-                font=ui.theme.font(SIZE_SMALL),
-                text_color=ui.pair("text_muted"),
+                font=ui.theme.font(SIZE_TINY),
+                text_color=ui.color("text_muted"),
                 anchor="w",
                 justify="left",
                 wraplength=300,
@@ -479,30 +440,8 @@ class SwitchRow(ctk.CTkFrame):
         self._on_toggle()
 
 
-def mini_switch(
-    master,
-    ui: Ui,
-    variable: ctk.BooleanVar,
-    command: Callable[[], None] | None = None,
-) -> ctk.CTkSwitch:
-    """Small switch used inside tiles and rows."""
-    return ctk.CTkSwitch(
-        master,
-        text="",
-        width=36,
-        height=20,
-        switch_width=36,
-        switch_height=20,
-        corner_radius=10,
-        fg_color=ui.pair("border"),
-        progress_color=ui.pair("accent"),
-        button_color=ui.pair("switch_knob"),
-        button_hover_color=ui.pair("switch_knob"),
-        command=command,
-        onvalue=True,
-        offvalue=False,
-        variable=variable,
-    )
+def separator(master, ui: Ui) -> ctk.CTkFrame:
+    return ctk.CTkFrame(master, height=1, fg_color=ui.color("border_strong"))
 
 
 def section_title(
@@ -511,18 +450,15 @@ def section_title(
     icon: str,
     text_key: str,
     subtitle_key: str | None = None,
-    accent: str = "accent",
 ) -> tuple[ctk.CTkFrame, ctk.CTkLabel, ctk.CTkLabel | None]:
-    """Icon + heading (+ optional subtitle), returned with its labels."""
     frame = ctk.CTkFrame(master, fg_color="transparent")
     frame.grid_columnconfigure(1, weight=1)
-    chip = IconChip(frame, ui, icon, accent, size=24, icon_size=13)
-    chip.grid(row=0, column=0, sticky="w", padx=(0, 8))
+    IconChip(frame, ui, icon, size=24, icon_size=12).grid(row=0, column=0, sticky="w", padx=(0, 8))
     title = ctk.CTkLabel(
         frame,
         text=ui.t(text_key),
         font=ui.theme.font(SIZE_HEADING, "bold", display=True),
-        text_color=ui.pair("text"),
+        text_color=ui.color("text"),
         anchor="w",
     )
     title.grid(row=0, column=1, sticky="w")
@@ -532,17 +468,17 @@ def section_title(
             frame,
             text=ui.t(subtitle_key),
             font=ui.theme.font(SIZE_SMALL),
-            text_color=ui.pair("text_muted"),
+            text_color=ui.color("text_muted"),
             anchor="w",
             justify="left",
             wraplength=340,
         )
-        subtitle.grid(row=1, column=1, sticky="w", pady=(3, 0))
+        subtitle.grid(row=1, column=1, sticky="w", pady=(2, 0))
     return frame, title, subtitle
 
 
 class Toast(ctk.CTkToplevel):
-    """Transient overlay notification anchored to the main window."""
+    """Transient notification anchored to the main window."""
 
     _active: "Toast | None" = None
 
@@ -551,9 +487,6 @@ class Toast(ctk.CTkToplevel):
         previous = Toast._active
         Toast._active = self
         if previous is not None:
-            # CustomTkinter schedules an internal deiconify ~200 ms after a
-            # toplevel is created; destroying that early raises in Tk. Give the
-            # old toast enough time to finish its own initialisation.
             try:
                 previous.after(320, previous.destroy)
             except Exception:
@@ -570,28 +503,28 @@ class Toast(ctk.CTkToplevel):
             pass
 
         accent = {
-            "success": ui.pair("success"),
-            "error": ui.pair("danger"),
-            "warning": ui.pair("warning"),
-        }.get(kind, ui.pair("accent"))
+            "success": ui.color("success"),
+            "error": ui.color("danger"),
+            "warning": ui.color("warning"),
+        }.get(kind, ui.color("accent"))
         icon_name = {"success": "check", "error": "alert", "warning": "alert"}.get(kind, "info")
 
         frame = ctk.CTkFrame(
             self,
-            fg_color=ui.pair("surface_high"),
-            corner_radius=10,
+            fg_color=ui.color("surface_high"),
+            corner_radius=8,
             border_width=1,
-            border_color=ui.pair("border"),
+            border_color=ui.color("border_strong"),
         )
         frame.pack(fill="both", expand=True)
-        ctk.CTkLabel(frame, text="", image=ui.icon(icon_name, 15, accent)).pack(
+        ctk.CTkLabel(frame, text="", image=ui.icon(icon_name, 14, accent)).pack(
             side="left", padx=(12, 7), pady=8
         )
         ctk.CTkLabel(
             frame,
             text=text,
             font=ui.theme.font(SIZE_SMALL),
-            text_color=ui.pair("text"),
+            text_color=ui.color("text"),
             wraplength=330,
             justify="left",
         ).pack(side="left", padx=(0, 14), pady=8)
@@ -600,8 +533,8 @@ class Toast(ctk.CTkToplevel):
         width = max(self.winfo_reqwidth(), 200)
         height = self.winfo_reqheight()
         self._place(width, height)
-        self._fade_in()
-        self.after(2600, self._fade_out)
+        self._animate(0.0, 0.97)
+        self.after(2600, lambda: self._animate(0.97, 0.0, destroy=True))
 
     def _place(self, width: int, height: int) -> None:
         try:
@@ -615,14 +548,8 @@ class Toast(ctk.CTkToplevel):
             root_w = self.winfo_screenwidth()
             root_h = self.winfo_screenheight()
         x = root_x + (root_w - width) // 2
-        y = root_y + root_h - height - 18
+        y = root_y + root_h - height - 16
         self.geometry(f"{width}x{height}+{x}+{y}")
-
-    def _fade_in(self) -> None:
-        self._animate(0.0, 0.97)
-
-    def _fade_out(self) -> None:
-        self._animate(0.97, 0.0, destroy=True)
 
     def _animate(self, current: float, target: float, destroy: bool = False) -> None:
         if not self._alive:

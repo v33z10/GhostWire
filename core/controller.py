@@ -84,14 +84,14 @@ class Controller:
         self._network = network
         self._push_keepalive()
 
-    def set_keepalive_bytes(self, patterns: list[str]) -> None:
-        self._settings.keepalive_bytes = list(patterns)
+    def set_keepalive_size(self, size: int) -> None:
+        self._settings.keepalive_size = max(1, min(500, int(size)))
         self._push_keepalive()
 
     def _push_keepalive(self) -> None:
-        patterns = self._settings.keepalive_bytes if self._settings.keepalive_enabled else []
+        size = self._settings.keepalive_size if self._settings.keepalive_enabled else None
         try:
-            self._network.set_keepalive_bytes(patterns)
+            self._network.set_keepalive_size(size)
         except NetworkError as exc:
             LOG.warning("keep-alive update failed: %s", exc)
 
@@ -100,8 +100,8 @@ class Controller:
         if self.is_active:
             return False
         try:
-            self._network.set_keepalive_bytes(
-                self._settings.keepalive_bytes if self._settings.keepalive_enabled else []
+            self._network.set_keepalive_size(
+                self._settings.keepalive_size if self._settings.keepalive_enabled else None
             )
             self._network.activate(self._mode)
         except NetworkError as exc:
@@ -148,6 +148,20 @@ class Controller:
 
     def tick(self) -> float | None:
         """Called periodically by the UI; stops the session when time is up."""
+        if self.is_active and not self._network.is_active:
+            LOG.error("network backend stopped unexpectedly")
+            self._emit(
+                (
+                    "error",
+                    {
+                        "error": getattr(self._network, "last_error", None) or "backend stopped",
+                        "kind": "network",
+                        "code": "module",
+                    },
+                )
+            )
+            self.stop("module")
+            return None
         remaining = self.remaining_seconds()
         if remaining is not None and remaining <= 0 and self.is_active:
             self.stop("auto")

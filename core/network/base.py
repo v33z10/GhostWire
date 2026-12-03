@@ -7,8 +7,6 @@ this interface only, which keeps the packet layer swappable.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Sequence
-
 from core.models import Mode
 
 
@@ -30,7 +28,7 @@ class NetworkModule(ABC):
 
     Lifecycle::
 
-        module.set_keepalive_bytes(patterns)
+        module.set_keepalive_size(180)
         module.activate(mode)        # may raise NetworkError
         module.set_mode(mode)        # optional while active
         module.deactivate()
@@ -57,8 +55,11 @@ class NetworkModule(ABC):
         """Switch strategy; may be called while active."""
 
     @abstractmethod
-    def set_keepalive_bytes(self, patterns: Sequence[str]) -> None:
-        """Replace the byte patterns that must bypass the filter."""
+    def set_keepalive_size(self, size: int | None) -> None:
+        """Forward packets whose payload is exactly ``size`` bytes.
+
+        ``None`` disables the bypass.
+        """
 
     @property
     @abstractmethod

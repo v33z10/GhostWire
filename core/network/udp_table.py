@@ -16,7 +16,13 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Iterable
 
-__all__ = ["UdpEndpoint", "list_udp_endpoints", "ports_for_pids", "pids_for_processes"]
+__all__ = [
+    "UdpEndpoint",
+    "list_udp_endpoints",
+    "ports_for_pids",
+    "pids_for_processes",
+    "udp_process_summary",
+]
 
 AF_INET = 2
 AF_INET6 = 23
@@ -147,3 +153,38 @@ def pids_for_processes(names: Iterable[str]) -> set[int]:
         if name in wanted:
             pids.add(int(process.info["pid"]))
     return pids
+
+
+def udp_process_summary() -> list[dict]:
+    """Processes that currently own UDP sockets, sorted by socket count.
+
+    Returns ``[{"name": "RobloxPlayerBeta.exe", "pids": {...}, "sockets": 3}]``.
+    Used by the process picker so the target never has to be guessed.
+    """
+    try:
+        import psutil  # noqa: PLC0415
+    except ImportError:  # pragma: no cover
+        return []
+
+    by_pid: dict[int, set[int]] = {}
+    for endpoint in list_udp_endpoints():
+        by_pid.setdefault(endpoint.pid, set()).add(endpoint.port)
+
+    summary: dict[str, dict] = {}
+    for pid, ports in by_pid.items():
+        try:
+            name = psutil.Process(pid).name()
+        except Exception:  # noqa: BLE001 - process exited meanwhile
+            continue
+        if not name:
+            continue
+        entry = summary.setdefault(name, {"name": name, "pids": set(), "sockets": set()})
+        entry["pids"].add(pid)
+        entry["sockets"].update(ports)
+
+    result = [
+        {"name": item["name"], "pids": item["pids"], "sockets": len(item["sockets"])}
+        for item in summary.values()
+    ]
+    result.sort(key=lambda item: (-item["sockets"], item["name"].lower()))
+    return result

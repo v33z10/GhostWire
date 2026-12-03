@@ -50,21 +50,6 @@ def _as_text(value: Any, default: str = "", limit: int = 1024) -> str:
     return value[:limit]
 
 
-def _as_patterns(value: Any, default: list[str]) -> list[str]:
-    if not isinstance(value, (list, tuple)):
-        return list(default)
-    patterns: list[str] = []
-    for item in value:
-        if not isinstance(item, str):
-            continue
-        text = item.strip()[:MAX_PATTERN_LENGTH]
-        if text:
-            patterns.append(text)
-        if len(patterns) >= MAX_KEEPALIVE_PATTERNS:
-            break
-    return patterns
-
-
 @dataclass
 class Settings:
     """Everything GhostWire persists between runs."""
@@ -74,7 +59,7 @@ class Settings:
     mode: str = "freeze"
 
     keepalive_enabled: bool = False
-    keepalive_bytes: list[str] = field(default_factory=lambda: ["0x1F 0x2B", "0x04 0x00"])
+    keepalive_size: int = 180
 
     auto_shutdown_enabled: bool = False
     auto_shutdown_seconds: int = 15
@@ -91,7 +76,7 @@ class Settings:
     sound_deactivation_path: str = field(default_factory=default_deactivation_sound)
 
     network_module: str = "process"
-    network_process: str = "RobloxPlayerBeta.exe"
+    network_process: str = "RobloxPlayerBeta.exe, Windows10Universal.exe"
     window_geometry: str = ""
 
     # ------------------------------------------------------------------ I/O
@@ -109,7 +94,9 @@ class Settings:
             theme=_as_choice(data.get("theme"), VALID_THEMES, defaults.theme),
             mode=_as_choice(data.get("mode"), VALID_MODES, defaults.mode),
             keepalive_enabled=_as_bool(data.get("keepalive_enabled"), defaults.keepalive_enabled),
-            keepalive_bytes=_as_patterns(data.get("keepalive_bytes"), defaults.keepalive_bytes),
+            keepalive_size=_as_int(
+                data.get("keepalive_size"), defaults.keepalive_size, 1, 500
+            ),
             auto_shutdown_enabled=_as_bool(
                 data.get("auto_shutdown_enabled"), defaults.auto_shutdown_enabled
             ),
@@ -144,15 +131,13 @@ class Settings:
         return settings
 
     def copy(self) -> "Settings":
-        clone = Settings.from_dict(self.to_dict())
-        clone.keepalive_bytes = list(self.keepalive_bytes)
-        return clone
+        return Settings.from_dict(self.to_dict())
 
     def process_names(self) -> tuple[str, ...]:
         """Target process image names (comma or semicolon separated)."""
         raw = self.network_process.replace(";", ",").split(",")
         names = tuple(name.strip() for name in raw if name.strip())
-        return names or ("RobloxPlayerBeta.exe",)
+        return names or ("RobloxPlayerBeta.exe", "Windows10Universal.exe")
 
     # -------------------------------------------------------------- helpers
     def sound_for(self, kind: str) -> tuple[bool, str]:

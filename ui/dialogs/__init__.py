@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from .admin_dialog import AdminDialog
 from .base import BaseDialog
 from .hotkey_dialog import HotkeyDialog
-from .keepalive_dialog import KeepAliveDialog
+from .process_dialog import ProcessPickerDialog
 
-__all__ = ["BaseDialog", "HotkeyDialog", "KeepAliveDialog"]
+__all__ = ["AdminDialog", "BaseDialog", "HotkeyDialog", "ProcessPickerDialog"]

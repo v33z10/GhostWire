@@ -31,14 +31,19 @@ from core.models import Mode
 from core.platform import is_admin, is_windows
 
 from .base import NetworkError, NetworkModule
-from .patterns import parse_pattern
 from .udp_table import pids_for_processes, ports_for_pids
 
 LOG = logging.getLogger(__name__)
 
-__all__ = ["ProcessUdpNetworkModule", "build_udp_filter", "DEFAULT_PROCESS"]
+__all__ = [
+    "ProcessUdpNetworkModule",
+    "build_udp_filter",
+    "DEFAULT_PROCESS",
+    "DEFAULT_PROCESSES",
+]
 
-DEFAULT_PROCESS = "RobloxPlayerBeta.exe"
+DEFAULT_PROCESSES = ("RobloxPlayerBeta.exe", "Windows10Universal.exe")
+DEFAULT_PROCESS = DEFAULT_PROCESSES[0]
 
 
 def build_udp_filter(ports: Iterable[int]) -> str:
@@ -64,19 +69,19 @@ class ProcessUdpNetworkModule(NetworkModule):
 
     def __init__(
         self,
-        process_names: Sequence[str] | str = (DEFAULT_PROCESS,),
+        process_names: Sequence[str] | str = DEFAULT_PROCESSES,
         refresh_interval: float = 2.0,
     ) -> None:
         if isinstance(process_names, str):
             process_names = [process_names]
         self._names = tuple(
             name.strip() for name in process_names if name and name.strip()
-        ) or (DEFAULT_PROCESS,)
+        ) or DEFAULT_PROCESSES
         self._refresh_interval = max(0.5, float(refresh_interval))
 
         self._lock = threading.RLock()
         self._mode = Mode.FREEZE
-        self._patterns: list[bytes] = []
+        self._keepalive_size: int | None = None
         self._active = False
         self._stop = threading.Event()
         self._restart = threading.Event()
@@ -85,7 +90,9 @@ class ProcessUdpNetworkModule(NetworkModule):
         self._monitor: threading.Thread | None = None
         self._pids: set[int] = set()
         self._ports: set[int] = set()
+        self._packets_seen = 0
         self._packets_held = 0
+        self._keepalive_passed = 0
         self._last_error: str | None = None
 
     # ------------------------------------------------------------- metadata
@@ -101,9 +108,31 @@ class ProcessUdpNetworkModule(NetworkModule):
     def endpoint_count(self) -> int:
         return len(self._ports)
 
+    def active_process_name(self) -> str:
+        """Image name of the matched process, for the status strip."""
+        try:
+            import psutil  # noqa: PLC0415
+
+            for pid in self._pids:
+                try:
+                    return psutil.Process(pid).name() or self._names[0]
+                except Exception:  # noqa: BLE001
+                    continue
+        except ImportError:  # pragma: no cover
+            pass
+        return self._names[0] if self._names else "process"
+
     @property
     def packets_held(self) -> int:
         return self._packets_held
+
+    @property
+    def packets_seen(self) -> int:
+        return self._packets_seen
+
+    @property
+    def keepalive_passed(self) -> int:
+        return self._keepalive_passed
 
     @property
     def last_error(self) -> str | None:
@@ -167,11 +196,14 @@ class ProcessUdpNetworkModule(NetworkModule):
 
             try:
                 handle = pydivert.WinDivert(filter_spec)
+                self._ensure_open(handle)
             except Exception as exc:  # noqa: BLE001 - driver/permission failures
                 raise NetworkError(f"cannot open WinDivert: {exc}", code="driver") from exc
 
             self._handle = handle
             self._packets_held = 0
+            self._packets_seen = 0
+            self._keepalive_passed = 0
             self._stop.clear()
             self._restart.clear()
             self._active = True
@@ -215,14 +247,8 @@ class ProcessUdpNetworkModule(NetworkModule):
         self._mode = mode
         LOG.debug("process module mode -> %s", mode.value)
 
-    def set_keepalive_bytes(self, patterns: Sequence[str]) -> None:
-        parsed: list[bytes] = []
-        for pattern in patterns:
-            try:
-                parsed.append(parse_pattern(pattern))
-            except ValueError:
-                LOG.warning("ignoring invalid keep-alive pattern: %r", pattern)
-        self._patterns = parsed
+    def set_keepalive_size(self, size: int | None) -> None:
+        self._keepalive_size = int(size) if size and 1 <= int(size) <= 500 else None
 
     @property
     def is_active(self) -> bool:
@@ -251,7 +277,9 @@ class ProcessUdpNetworkModule(NetworkModule):
                 return None
             try:
                 self._handle = pydivert.WinDivert(spec)
+                self._ensure_open(self._handle)
             except Exception as exc:  # noqa: BLE001
+                self._handle = None
                 self._last_error = f"cannot reopen WinDivert: {exc}"
                 LOG.exception("cannot reopen WinDivert handle")
                 return None
@@ -289,8 +317,10 @@ class ProcessUdpNetworkModule(NetworkModule):
             self._close_handle(handle)
 
     def _process(self, handle: Any, packet: Any) -> None:
+        self._packets_seen += 1
         payload = bytes(getattr(packet, "payload", b"") or b"")
         if payload and self._is_keepalive(payload):
+            self._keepalive_passed += 1
             self._on_keepalive(packet, handle)
             self._send(handle, packet)
             return
@@ -303,11 +333,11 @@ class ProcessUdpNetworkModule(NetworkModule):
         if not self._active:
             return False
         inbound = bool(getattr(packet, "is_inbound", False))
-        port = (
-            int(getattr(packet, "dst_port", 0))
-            if inbound
-            else int(getattr(packet, "src_port", 0))
-        )
+        raw_port = getattr(packet, "dst_port", None) if inbound else getattr(packet, "src_port", None)
+        try:
+            port = int(raw_port) if raw_port is not None else 0
+        except (TypeError, ValueError):
+            port = 0
         if self._ports and port not in self._ports:
             return False
         if self._mode is Mode.FREEZE:
@@ -315,7 +345,8 @@ class ProcessUdpNetworkModule(NetworkModule):
         return bool(getattr(packet, "is_outbound", False))
 
     def _is_keepalive(self, payload: bytes) -> bool:
-        return any(pattern and pattern in payload for pattern in self._patterns)
+        """Keep-alive packets are exactly the configured payload size."""
+        return self._keepalive_size is not None and len(payload) == self._keepalive_size
 
     def _on_keepalive(self, packet: Any, handle: Any) -> None:
         """Extension point for a game-specific heartbeat reply.
@@ -338,6 +369,18 @@ class ProcessUdpNetworkModule(NetworkModule):
             handle.close()
         except Exception:  # noqa: BLE001 - already closed
             pass
+
+    @staticmethod
+    def _ensure_open(handle: Any) -> None:
+        """Open the handle when the installed pydivert defers it to ``open()``.
+
+        pydivert 4.x no longer opens in the constructor; 2.x did. Supporting
+        both keeps the backend stable across environments.
+        """
+        opener = getattr(handle, "open", None)
+        is_open = getattr(handle, "is_open", None)
+        if callable(opener) and is_open is False:
+            opener()
 
     # ------------------------------------------------------------- endpoints
     def _monitor_loop(self) -> None:

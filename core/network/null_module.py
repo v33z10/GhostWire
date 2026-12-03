@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Sequence
-
 from core.models import Mode
 
 from .base import NetworkModule
-from .patterns import parse_pattern
 
 LOG = logging.getLogger(__name__)
 
@@ -29,12 +26,12 @@ class NullNetworkModule(NetworkModule):
     def __init__(self) -> None:
         self._active = False
         self._mode = Mode.FREEZE
-        self._patterns: list[bytes] = []
+        self._keepalive_size: int | None = None
 
     def activate(self, mode: Mode) -> None:
         self._mode = mode
         self._active = True
-        LOG.info("null module activated (mode=%s, patterns=%d)", mode.value, len(self._patterns))
+        LOG.info("null module activated (mode=%s, keepalive=%s)", mode.value, self._keepalive_size)
 
     def deactivate(self) -> None:
         if self._active:
@@ -45,14 +42,9 @@ class NullNetworkModule(NetworkModule):
         self._mode = mode
         LOG.debug("null module mode -> %s", mode.value)
 
-    def set_keepalive_bytes(self, patterns: Sequence[str]) -> None:
-        parsed: list[bytes] = []
-        for pattern in patterns:
-            try:
-                parsed.append(parse_pattern(pattern))
-            except ValueError:
-                LOG.warning("ignoring invalid keep-alive pattern: %r", pattern)
-        self._patterns = parsed
+    def set_keepalive_size(self, size: int | None) -> None:
+        self._keepalive_size = size if size and 1 <= int(size) <= 500 else None
+        LOG.debug("null module keepalive size -> %s", self._keepalive_size)
 
     @property
     def is_active(self) -> bool:
@@ -63,5 +55,5 @@ class NullNetworkModule(NetworkModule):
         return self._mode
 
     @property
-    def pattern_count(self) -> int:
-        return len(self._patterns)
+    def keepalive_size(self) -> int | None:
+        return self._keepalive_size

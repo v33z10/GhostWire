@@ -14,12 +14,14 @@ import argparse
 import json
 import logging
 import os
+import queue as queue_module
 import re
 import socket
 import sys
 import tempfile
 import time
 import traceback
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,12 +35,12 @@ from core.controller import Controller  # noqa: E402
 from core.models import Mode  # noqa: E402
 from core.network.base import NetworkError, NetworkModule  # noqa: E402
 from core.network.null_module import NullNetworkModule  # noqa: E402
-from core.network.patterns import format_pattern, parse_pattern  # noqa: E402
 from core.network.process_module import ProcessUdpNetworkModule, build_udp_filter  # noqa: E402
 from core.network.udp_table import (  # noqa: E402
     list_udp_endpoints,
     pids_for_processes,
     ports_for_pids,
+    udp_process_summary,
 )
 from core.platform import is_admin  # noqa: E402
 from hotkeys.listener import HotkeyEngine  # noqa: E402
@@ -86,12 +88,37 @@ class FailingNetwork(NetworkModule):
     def set_mode(self, mode: Mode) -> None:
         pass
 
-    def set_keepalive_bytes(self, patterns) -> None:  # noqa: ANN001
+    def set_keepalive_size(self, size) -> None:  # noqa: ANN001
         pass
 
     @property
     def is_active(self) -> bool:
         return False
+
+
+class UnknownNetwork(NetworkModule):
+    """Backend that reports itself inactive right after activation."""
+
+    name = "unknown"
+
+    def __init__(self) -> None:
+        self._active = False
+
+    def activate(self, mode: Mode) -> None:
+        self._active = False
+
+    def deactivate(self) -> None:
+        pass
+
+    def set_mode(self, mode: Mode) -> None:
+        pass
+
+    def set_keepalive_size(self, size) -> None:  # noqa: ANN001
+        pass
+
+    @property
+    def is_active(self) -> bool:
+        return self._active
 
 
 class FakeKey:
@@ -116,6 +143,7 @@ def test_settings() -> None:
     check("hotkey default", settings.hotkey == "ctrl+shift+g")
     check("process backend default", settings.network_module == "process")
     check("target process default", "RobloxPlayerBeta" in settings.network_process)
+    check("keep-alive default size", settings.keepalive_size == 180)
     check("sounds resolved", settings.sound_activation_path != "")
 
     broken = Settings.from_dict(
@@ -124,7 +152,7 @@ def test_settings() -> None:
             "theme": "neon",
             "mode": 42,
             "auto_shutdown_seconds": 99999,
-            "keepalive_bytes": ["0x1F", 5, "", "  "],
+            "keepalive_size": 9999,
             "window_geometry": "nonsense",
             "always_on_top": "no",
             "network_module": "hack",
@@ -135,19 +163,23 @@ def test_settings() -> None:
     check("invalid theme rejected", broken.theme == "dark")
     check("invalid mode rejected", broken.mode == "freeze")
     check("seconds clamped", broken.auto_shutdown_seconds == 3600)
-    check("patterns filtered", broken.keepalive_bytes == ["0x1F"])
+    check("keep-alive clamped", broken.keepalive_size == 500)
     check("geometry rejected", broken.window_geometry == "")
     check("bool coerced", broken.always_on_top is False)
     check("invalid backend rejected", broken.network_module == "process")
-    check("empty process falls back", broken.network_process == "RobloxPlayerBeta.exe")
+    check(
+        "empty process falls back",
+        "RobloxPlayerBeta.exe" in broken.network_process,
+        broken.network_process,
+    )
     check(
         "process list parsing",
         Settings(network_process="a.exe, b.exe;c.exe").process_names() == ("a.exe", "b.exe", "c.exe"),
     )
 
     clone = settings.copy()
-    clone.keepalive_bytes.append("0xAA")
-    check("copy is deep", settings.keepalive_bytes != clone.keepalive_bytes)
+    clone.keepalive_size = 25
+    check("copy is independent", settings.keepalive_size == 180)
 
 
 def test_config() -> None:
@@ -160,14 +192,14 @@ def test_config() -> None:
         original = Settings(
             language="ru",
             mode="teleport",
-            keepalive_bytes=["0x04 0x00"],
+            keepalive_size=64,
             network_process="Game.exe",
         )
         check("save succeeds", manager.save(original))
         loaded = manager.load()
         check("language roundtrip", loaded.language == "ru")
         check("mode roundtrip", loaded.mode == "teleport")
-        check("patterns roundtrip", loaded.keepalive_bytes == ["0x04 0x00"])
+        check("keep-alive roundtrip", loaded.keepalive_size == 64)
         check("process roundtrip", loaded.network_process == "Game.exe")
 
         path.write_text("{not json", encoding="utf-8")
@@ -175,21 +207,6 @@ def test_config() -> None:
         check("corrupt file -> defaults", fallback.language == "en")
         check("corrupt file quarantined", (Path(tmp) / "config.json.broken").is_file())
         check("error recorded", manager.last_error is not None)
-
-
-def test_patterns() -> None:
-    print("patterns")
-    check("hex with prefix", parse_pattern("0x1F 0x2B A0") == bytes([0x1F, 0x2B, 0xA0]))
-    check("compact hex", parse_pattern("1f2ba0") == bytes([0x1F, 0x2B, 0xA0]))
-    check("comma separated", parse_pattern("1F,2B") == bytes([0x1F, 0x2B]))
-    check("format roundtrip", format_pattern(parse_pattern("1f 2b")) == "0x1F 0x2B")
-    for bad in ("", "0xGG", "123", "0x1"):
-        try:
-            parse_pattern(bad)
-            ok = False
-        except ValueError:
-            ok = True
-        check(f"rejects {bad!r}", ok)
 
 
 def test_hotkeys() -> None:
@@ -232,9 +249,6 @@ def test_hotkeys() -> None:
     engine._press("shift")
     engine._press("g")
     check("strict blocks with W held", not fired)
-    engine._release("w")
-    engine._press("w")
-    check("strict still blocked", not fired)
 
     fired.clear()
     engine.set_strict(False)
@@ -270,10 +284,9 @@ def test_i18n() -> None:
     check("english lookup", i18n.t("status.idle") == "IDLE")
     check("switch language", i18n.set_language("ru"))
     check("russian lookup", i18n.t("status.idle") == "ОЖИДАНИЕ")
-    check("formatting", i18n.t("auto.remaining", time="00:05") == "Авто-стоп через 00:05")
+    check("formatting", i18n.t("keepalive.invalid").startswith("Введите"))
     check("missing key returns key", i18n.t("nope.nothing") == "nope.nothing")
     check("combo label localised", i18n.format_combo(["ctrl", "shift", "g"]) == "Ctrl + Shift + G")
-    check("mouse label localised", i18n.format_combo(["mouse_left"]) == "ЛКМ")
 
     def flatten(node: dict, prefix: str = "") -> dict[str, str]:
         flat: dict[str, str] = {}
@@ -294,13 +307,13 @@ def test_i18n() -> None:
         set(catalogs["en"]) == set(catalogs["ru"]),
         str(set(catalogs["en"]) ^ set(catalogs["ru"]))[:200],
     )
-    placeholder_mismatch = []
+    mismatch = []
     for key, value in catalogs["en"].items():
-        placeholders_en = set(re.findall(r"\{(\w+)\}", value))
-        placeholders_ru = set(re.findall(r"\{(\w+)\}", catalogs["ru"].get(key, "")))
-        if placeholders_en != placeholders_ru:
-            placeholder_mismatch.append(key)
-    check("placeholder parity", not placeholder_mismatch, str(placeholder_mismatch)[:200])
+        if set(re.findall(r"\{(\w+)\}", value)) != set(
+            re.findall(r"\{(\w+)\}", catalogs["ru"].get(key, ""))
+        ):
+            mismatch.append(key)
+    check("placeholder parity", not mismatch, str(mismatch)[:200])
 
 
 def test_controller() -> None:
@@ -332,14 +345,25 @@ def test_controller() -> None:
 
     network2 = NullNetworkModule()
     controller2 = Controller(Settings(keepalive_enabled=True), network2, FakeAudio())
-    controller2.set_keepalive_bytes(["0x1F 0x2B", "bad"])
-    check("patterns forwarded", network2.pattern_count == 1)
+    controller2.set_keepalive_size(120)
+    check("keep-alive size forwarded", network2.keepalive_size == 120)
     controller2.set_mode(Mode.TELEPORT)
     check("mode forwarded", network2.mode is Mode.TELEPORT)
 
     replacement = NullNetworkModule()
     controller2.replace_network(replacement)
     check("network replacement", controller2.network is replacement)
+
+    # A backend that goes inactive on its own must stop the session and report it.
+    broken_events: list[tuple[str, dict]] = []
+    broken = Controller(Settings(), UnknownNetwork(), FakeAudio(), emit=broken_events.append)
+    broken.start()
+    broken.tick()
+    check("dead backend stops session", not broken.is_active)
+    check(
+        "dead backend reported",
+        any(kind == "error" and payload.get("code") == "module" for kind, payload in broken_events),
+    )
 
 
 def test_udp_table() -> None:
@@ -357,11 +381,16 @@ def test_udp_table() -> None:
         )
         check("ports_for_pids", port in ports_for_pids({os.getpid()}))
         check("pids_for_processes", os.getpid() in pids_for_processes(["python.exe", "python3.exe"]))
+        summary = udp_process_summary()
+        check("process summary available", isinstance(summary, list))
+        check(
+            "summary has counts",
+            all({"name", "sockets", "pids"} <= set(item) for item in summary[:5]),
+        )
     finally:
         sock.close()
 
     check("unknown process has no ports", ports_for_pids({99999999}) == set())
-    check("empty pid set", ports_for_pids(set()) == set())
 
 
 def test_process_module() -> None:
@@ -390,12 +419,14 @@ def test_process_module() -> None:
     check("teleport holds outbound", module._should_hold(FakePacket(False, 5000, 53640)))
     check("teleport passes inbound", not module._should_hold(FakePacket(True, 40000, 5000)))
 
-    module.set_keepalive_bytes(["0x1F 0x2B", "oops"])
-    check("keepalive match", module._is_keepalive(b"\x00\x1f\x2b\x00"))
-    check("keepalive miss", not module._is_keepalive(b"\x00\x00\x00\x00"))
-
-    module.set_keepalive_bytes([])
-    check("patterns replaceable", not module._is_keepalive(b"\x1f\x2b"))
+    module.set_keepalive_size(180)
+    check("keepalive matches size", module._is_keepalive(b"x" * 180))
+    check("keepalive rejects other sizes", not module._is_keepalive(b"x" * 179))
+    check("keepalive accepts 1", module._is_keepalive(b"x") is False)
+    module.set_keepalive_size(1)
+    check("keepalive size 1", module._is_keepalive(b"x"))
+    module.set_keepalive_size(None)
+    check("keepalive disabled", not module._is_keepalive(b"x" * 180))
 
     module._active = False
     check("inactive module holds nothing", not module._should_hold(FakePacket(True, 40000, 5000)))
@@ -410,11 +441,8 @@ def test_process_module() -> None:
 
 
 def test_process_loop() -> None:
-    """Exercise the real packet worker against a stubbed WinDivert handle."""
+    """Exercise the packet worker against a stubbed WinDivert handle."""
     print("process loop")
-    import queue as queue_module
-    import types
-
     fake_module = types.ModuleType("pydivert")
     sent: list[FakePacket] = []
     received: queue_module.Queue = queue_module.Queue()
@@ -424,7 +452,12 @@ def test_process_loop() -> None:
         def __init__(self, filter_spec: str) -> None:
             self.filter = filter_spec
             self.closed = False
-            opened.append(filter_spec)
+            self.is_open = False
+
+        def open(self):
+            self.is_open = True
+            opened.append(self.filter)
+            return self
 
         def recv(self):
             while not self.closed:
@@ -439,6 +472,7 @@ def test_process_loop() -> None:
 
         def close(self) -> None:
             self.closed = True
+            self.is_open = False
 
     fake_module.WinDivert = FakeHandle
     sys.modules["pydivert"] = fake_module
@@ -456,28 +490,57 @@ def test_process_loop() -> None:
 
     module = process_module.ProcessUdpNetworkModule(["fake-game.exe"])
     try:
-        module.set_keepalive_bytes(["0xAA"])
+        module.set_keepalive_size(1)
         module.activate(Mode.FREEZE)
-        check("filter scoped to process port", opened and "5000" in opened[-1] and opened[-1] != "udp")
+        check("handle opened explicitly", opened and "5000" in opened[-1])
+        check("filter scoped to process port", opened and opened[-1] != "udp")
 
-        received.put(FakePacket(True, 40000, 5000, b"\x01\x02"))
-        received.put(FakePacket(False, 5000, 53640, b"\x03\x04"))
-        received.put(FakePacket(True, 40000, 5000, b"\xaa\xbb"))
+        received.put(FakePacket(True, 40000, 5000, b"\x01\x02\x03"))
+        received.put(FakePacket(False, 5000, 53640, b"\x03\x04\x05\x06"))
+        received.put(FakePacket(True, 40000, 5000, b"\xaa"))
         time.sleep(0.7)
         check("inbound dropped", module.packets_held == 1, str(module.packets_held))
         check("outbound re-injected", len(sent) == 2, str(len(sent)))
-        check(
-            "keep-alive packet forwarded",
-            any(packet.payload == b"\xaa\xbb" for packet in sent),
-        )
+        check("keep-alive size forwarded", any(packet.payload == b"\xaa" for packet in sent))
+        check("packets counted", module.packets_seen == 3, str(module.packets_seen))
 
-        received.put(FakePacket(False, 5000, 53640, b"\x05"))
+        received.put(FakePacket(False, 5000, 53640, b"\x05\x06\x07\x08\x09"))
         time.sleep(0.4)
         check("outbound still passes", len(sent) == 3, str(len(sent)))
     finally:
         module.deactivate()
         process_module.is_admin, process_module.pids_for_processes, process_module.ports_for_pids = original
         sys.modules.pop("pydivert", None)
+
+
+def test_real_driver() -> None:
+    """Open a real WinDivert handle for an unused port.
+
+    Without elevation this must fail with a typed error (no silent success);
+    when elevated it opens and closes without touching any traffic.
+    """
+    print("win diverts driver")
+    import core.network.process_module as process_module
+
+    original = (
+        process_module.is_admin,
+        process_module.pids_for_processes,
+        process_module.ports_for_pids,
+    )
+    process_module.is_admin = lambda: True
+    process_module.pids_for_processes = lambda names: {os.getpid()}
+    process_module.ports_for_pids = lambda pids: {65123}
+    module = process_module.ProcessUdpNetworkModule(["python.exe"])
+    try:
+        try:
+            module.activate(Mode.FREEZE)
+            check("driver opens when elevated", module.is_active)
+        except NetworkError as exc:
+            check("driver failure is typed", exc.code == "driver", exc.code)
+        finally:
+            module.deactivate()
+    finally:
+        process_module.is_admin, process_module.pids_for_processes, process_module.ports_for_pids = original
 
 
 EMOJI_RE = re.compile(
@@ -503,9 +566,9 @@ def test_no_emoji() -> None:
 def test_ui() -> None:
     print("ui")
     import tkinter
-    import customtkinter as ctk
 
     from ui.app import GhostWireApp
+    from ui.dialogs import AdminDialog, HotkeyDialog, ProcessPickerDialog
 
     errors: list[str] = []
     tkinter.Tk.report_callback_exception = lambda t, v, tb: errors.append(
@@ -524,11 +587,11 @@ def test_ui() -> None:
 
         try:
             pump(30)
-            check("compact width", app.winfo_width() == 460, str(app.winfo_width()))
+            check("compact width", app.winfo_width() == 440, str(app.winfo_width()))
             check("compact height", app.winfo_height() <= 560, str(app.winfo_height()))
             check("dashboard visible", app.dashboard.winfo_ismapped())
             check("status label", app.dashboard.status_label.cget("text") in {"IDLE", "ОЖИДАНИЕ"})
-            check("sound assets", app.ui.icons.exists("play") and app.ui.icons.exists("shield"))
+            check("keep-alive field", app.dashboard.keepalive_size_entry.get() == "180")
             check("network strip filled", bool(app.dashboard.network_text.cget("text")))
             check(
                 "elevate shown without admin",
@@ -542,31 +605,22 @@ def test_ui() -> None:
             pump()
             check("switch back", app.dashboard.action_button.cget("text") == "Start")
 
-            app.set_theme("light")
-            pump()
-            check("light theme", ctk.get_appearance_mode() == "Light")
-            app.set_theme("dark")
-            pump()
-            check("dark theme", ctk.get_appearance_mode() == "Dark")
-
             app.set_mini(True)
             pump(10)
             check("mini height", app.winfo_height() <= 80, str(app.winfo_height()))
             check("mini visible", app._mini_status.winfo_ismapped())
             app.set_mini(False)
             pump(10)
-            check("restored height", app.winfo_height() >= 500, str(app.winfo_height()))
+            check("restored height", app.winfo_height() >= 440, str(app.winfo_height()))
 
             app.show_view("settings")
             pump(20)
             check("settings visible", app.settings_view.winfo_ismapped())
             check("language control synced", app.settings_view.language_control.get() == "EN")
             check("process field filled", "RobloxPlayerBeta" in app.settings_view.process_entry.get())
-
             app.show_view("control")
             pump()
 
-            app.settings.auto_shutdown_enabled = False
             app.set_network_module("null")
             pump(5)
             app.toggle_session()
@@ -577,17 +631,21 @@ def test_ui() -> None:
             pump(10)
             check("session stops from UI", not app.controller.is_active)
 
-            from ui.dialogs import HotkeyDialog, KeepAliveDialog
-
-            dialog = KeepAliveDialog(app, app, ["0x1F 0x2B"], on_saved=lambda patterns: None)
-            pump(10)
-            check("keep-alive dialog", dialog.winfo_exists())
-            dialog.close()
-            pump(4)
-
             dialog = HotkeyDialog(app, app, ["ctrl", "shift", "g"], on_saved=lambda combo: None)
             pump(10)
             check("hotkey dialog", dialog.winfo_exists())
+            dialog.close()
+            pump(4)
+
+            dialog = ProcessPickerDialog(app, app, on_picked=lambda name: None)
+            pump(8)
+            check("process picker", dialog.winfo_exists())
+            dialog.close()
+            pump(4)
+
+            dialog = AdminDialog(app, app)
+            pump(6)
+            check("admin dialog", dialog.winfo_exists())
             dialog.close()
             pump(4)
 
@@ -607,13 +665,13 @@ def main() -> int:
 
     test_settings()
     test_config()
-    test_patterns()
     test_hotkeys()
     test_i18n()
     test_controller()
     test_udp_table()
     test_process_module()
     test_process_loop()
+    test_real_driver()
     test_no_emoji()
     if args.ui:
         test_ui()

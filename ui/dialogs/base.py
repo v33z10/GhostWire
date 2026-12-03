@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import customtkinter as ctk
 
 from ui.theme import SIZE_TITLE
-from ui.widgets import Ui
+from ui.widgets import IconChip, Ui
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ui.app import GhostWireApp
@@ -16,8 +16,6 @@ __all__ = ["BaseDialog"]
 
 
 class BaseDialog(ctk.CTkToplevel):
-    """Modal window: themed, centred over the main window, closes on Escape."""
-
     def __init__(
         self,
         master,
@@ -35,33 +33,26 @@ class BaseDialog(ctk.CTkToplevel):
         self.title(title)
         self.resizable(False, False)
         self.transient(master)
-        self.configure(fg_color=app.ui.pair("surface"))
+        self.configure(fg_color=app.ui.color("surface"))
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Escape>", lambda _event: self.close())
-        try:
-            self.after(10, self._center)
-            self.after(90, self._grab)
-        except Exception:  # pragma: no cover - window teardown race
-            pass
-
+        self.after(10, self._center)
+        self.after(90, self._grab)
         self.grid_columnconfigure(0, weight=1)
 
     # ------------------------------------------------------------------ API
     def add_heading(self, icon: str, text: str, subtitle: str | None = None) -> ctk.CTkFrame:
         header = ctk.CTkFrame(self, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", padx=24, pady=(22, 6))
+        header.grid(row=0, column=0, sticky="ew", padx=18, pady=(16, 4))
         header.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(
-            header,
-            text="",
-            image=self.ui.icon(icon, 20, self.ui.pair("accent")),
-            width=26,
-        ).grid(row=0, column=0, sticky="w", padx=(0, 10))
+        IconChip(header, self.ui, icon, size=24, icon_size=12).grid(
+            row=0, column=0, sticky="w", padx=(0, 8)
+        )
         title = ctk.CTkLabel(
             header,
             text=text,
-            font=self.ui.theme.font(SIZE_TITLE, "bold"),
-            text_color=self.ui.pair("text"),
+            font=self.ui.theme.font(SIZE_TITLE, "bold", display=True),
+            text_color=self.ui.color("text"),
             anchor="w",
         )
         title.grid(row=0, column=1, sticky="w")
@@ -69,12 +60,12 @@ class BaseDialog(ctk.CTkToplevel):
             ctk.CTkLabel(
                 header,
                 text=subtitle,
-                font=self.ui.theme.font(12),
-                text_color=self.ui.pair("text_muted"),
+                font=self.ui.theme.font(11),
+                text_color=self.ui.color("text_muted"),
                 anchor="w",
                 justify="left",
-                wraplength=self._width - 80,
-            ).grid(row=1, column=1, sticky="w", pady=(4, 0))
+                wraplength=self._width - 70,
+            ).grid(row=1, column=1, sticky="w", pady=(3, 0))
         return header
 
     def close(self) -> None:
@@ -101,7 +92,6 @@ class BaseDialog(ctk.CTkToplevel):
 
     def _grab(self) -> None:
         try:
-            # The main window may itself be topmost; the modal must stay above it.
             self.attributes("-topmost", True)
             self.lift()
             self.focus_force()

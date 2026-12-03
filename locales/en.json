@@ -47,19 +47,20 @@
   },
   "keepalive": {
     "title": "Keep-Alive",
-    "description": "Lets selected byte patterns pass the filter, so the game keeps the session alive instead of dropping it as a bad connection.",
+    "description": "Packets with exactly this payload size bypass the hold, so the game keeps its heartbeat. Typical values are 60-200 bytes.",
     "enabled": "Enable Keep-Alive",
-    "enabled_hint": "Required for sessions longer than 10–15 seconds",
+    "enabled_hint": "Keep heartbeat packets flowing",
     "bytes": "Byte patterns",
     "configure": "Configure bytes",
     "empty": "No patterns yet",
     "add": "Add pattern",
     "placeholder": "0x1F 0x2B A0",
-    "invalid": "Use hex bytes, for example 0x1F 0x2B A0",
+    "invalid": "Enter a packet size from 1 to 500 bytes",
     "delete": "Remove",
     "count": "{count} patterns",
     "saved": "Keep-Alive patterns saved",
-    "dialog_title": "Keep-Alive bytes"
+    "dialog_title": "Keep-Alive bytes",
+    "unit": "B"
   },
   "auto": {
     "title": "Auto-shutdown",
@@ -67,7 +68,8 @@
     "seconds": "Seconds",
     "invalid": "Enter a whole number from 1 to 3600",
     "remaining": "Auto-stop in {time}",
-    "done": "Auto-shutdown completed"
+    "done": "Auto-shutdown completed",
+    "unit": "s"
   },
   "hotkey": {
     "title": "Hotkey",
@@ -172,7 +174,9 @@
     "elevate": "Restart as administrator",
     "traffic_note": "WinDivert filters only the target process' UDP sockets; other traffic is untouched. Both modes need administrator rights.",
     "admin_yes": "Elevated",
-    "admin_no": "No administrator rights"
+    "admin_no": "No administrator rights",
+    "language_hint": "Interface language",
+    "detect": "Detect"
   },
   "lang": {
     "en": "English",
@@ -216,13 +220,7 @@
     "unexpected": "Unexpected error: {error}",
     "elevation": "Elevation failed or was cancelled",
     "code": {
-      "admin": "Traffic control needs administrator rights. Restart GhostWire as administrator.",
-      "process": "The target process is not running. Start the game, then try again.",
-      "endpoints": "No UDP sockets yet. Join a match, then try again.",
-      "dependency": "pydivert is not installed. Run: pip install pydivert",
-      "driver": "WinDivert could not start. Run GhostWire as administrator.",
-      "platform": "This backend requires Windows.",
-      "generic": "{error}"
+      "module": "The hold stopped unexpectedly. Check the log."
     }
   },
   "tooltip": {
@@ -240,6 +238,19 @@
     "process_missing": "Not running: {process}",
     "waiting_match": "Waiting for UDP traffic",
     "ready": "{process} · {count} sockets",
-    "elevate": "Elevate"
+    "elevate": "Elevate",
+    "holding": "{process} · {sockets} sockets · held {held}/{seen}",
+    "no_packets": "No packets matched yet. Check the target process and make sure you are in a match."
+  },
+  "process": {
+    "title": "Detect process",
+    "hint": "Processes with active UDP sockets, most active first.",
+    "none": "No process currently owns a UDP socket. Join a match first."
+  },
+  "admin": {
+    "title": "Administrator rights required",
+    "body": "WinDivert installs a kernel driver to hold game packets. Restart GhostWire as administrator to control traffic. Without elevation the panel opens, but Start cannot hold anything.",
+    "elevate": "Restart as administrator",
+    "continue": "Continue"
   }
 }

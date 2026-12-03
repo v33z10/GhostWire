@@ -1,9 +1,7 @@
-"""Theme-aware icon access.
+"""Theme-aware icon access (dark-only).
 
-Assets are pre-rendered PNGs (``@1x``/``@2x``/``@3x``) in two colour variants,
-plus a white alpha mask used for runtime tinting (status colours, destructive
-actions). ``CTkImage`` receives both variants and swaps them automatically when
-the appearance mode changes, so theme switching needs no manual re-render.
+Icons are pre-rendered PNGs in ``assets/icons/dark`` plus a white alpha mask
+used for runtime tinting, which is how active states get the orange accent.
 """
 
 from __future__ import annotations
@@ -18,63 +16,44 @@ LOG = logging.getLogger(__name__)
 
 __all__ = ["IconManager"]
 
-_MASTER_SCALE = 3
+_SCALE = 3
 
 
 class IconManager:
     def __init__(self, assets_dir: Path | None = None) -> None:
         root = Path(__file__).resolve().parent.parent
-        self._icons_dir = Path(assets_dir) if assets_dir else root / "assets" / "icons"
+        self._dir = Path(assets_dir) if assets_dir else root / "assets" / "icons"
         self._masters: dict[tuple[str, str], Image.Image] = {}
         self._cache: dict[tuple[str, int, str | None], ctk.CTkImage] = {}
         self._warned: set[str] = set()
 
-    # ------------------------------------------------------------------ API
-    def get(
-        self,
-        name: str,
-        size: int = 18,
-        color: str | tuple[str, str] | None = None,
-    ) -> ctk.CTkImage:
-        """Return a cached ``CTkImage`` for ``name`` at logical ``size`` px.
-
-        ``color`` tints the mask variant, which is how ACTIVE/IDLE and Stop get
-        their semantic colours without shipping extra PNG sets. A
-        ``(light, dark)`` tuple produces a properly themed tint.
-        """
-        key = (name, int(size), color if isinstance(color, tuple) else color)
+    def get(self, name: str, size: int = 16, color: str | None = None) -> ctk.CTkImage:
+        key = (name, int(size), color)
         cached = self._cache.get(key)
         if cached is not None:
             return cached
 
         if color:
-            if isinstance(color, tuple):
-                light = self._tinted(name, color[0])
-                dark = self._tinted(name, color[1])
-            else:
-                light = dark = self._tinted(name, color)
-            ctk_image = ctk.CTkImage(light_image=light, dark_image=dark, size=(size, size))
+            image = self._tinted(name, color)
         else:
-            light = self._load("light", name)
-            dark = self._load("dark", name)
-            ctk_image = ctk.CTkImage(light_image=light, dark_image=dark, size=(size, size))
-
+            image = self._load(name)
+        ctk_image = ctk.CTkImage(light_image=image, dark_image=image, size=(size, size))
         self._cache[key] = ctk_image
         return ctk_image
 
     def exists(self, name: str) -> bool:
-        return (self._icons_dir / "dark" / f"{name}@{_MASTER_SCALE}x.png").is_file()
+        return (self._dir / "dark" / f"{name}@{_SCALE}x.png").is_file()
 
     # ------------------------------------------------------------ internals
-    def _load(self, theme: str, name: str) -> Image.Image:
-        key = (theme, name)
+    def _load(self, name: str) -> Image.Image:
+        key = ("dark", name)
         cached = self._masters.get(key)
         if cached is not None:
             return cached
-        path = self._icons_dir / theme / f"{name}@{_MASTER_SCALE}x.png"
+        path = self._dir / "dark" / f"{name}@{_SCALE}x.png"
         if not path.is_file():
             self._warn(name, path)
-            path = self._icons_dir / theme / f"dot@{_MASTER_SCALE}x.png"
+            path = self._dir / "dark" / f"dot@{_SCALE}x.png"
         try:
             image = Image.open(path).convert("RGBA")
         except OSError:
@@ -86,10 +65,10 @@ class IconManager:
         key = ("mask", name)
         mask = self._masters.get(key)
         if mask is None:
-            path = self._icons_dir / "mask" / f"{name}@{_MASTER_SCALE}x.png"
+            path = self._dir / "mask" / f"{name}@{_SCALE}x.png"
             if not path.is_file():
                 self._warn(name, path)
-                path = self._icons_dir / "mask" / f"dot@{_MASTER_SCALE}x.png"
+                path = self._dir / "mask" / f"dot@{_SCALE}x.png"
             try:
                 mask = Image.open(path).convert("RGBA")
             except OSError:

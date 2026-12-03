@@ -17,6 +17,7 @@
   "sound_activation_path": "C:\\WINDOWS\\Media\\Windows Notify System Generic.wav",
   "sound_deactivation_enabled": true,
   "sound_deactivation_path": "C:\\WINDOWS\\Media\\Windows Ding.wav",
-  "network_module": "null",
+  "network_module": "process",
+  "network_process": "RobloxPlayerBeta.exe",
   "window_geometry": ""
 }

@@ -12,7 +12,7 @@ from .paths import default_activation_sound, default_deactivation_sound
 VALID_LANGUAGES = ("en", "ru")
 VALID_THEMES = ("dark", "light")
 VALID_MODES = ("freeze", "teleport")
-VALID_MODULES = ("null", "pydivert")
+VALID_MODULES = ("null", "process", "pydivert")
 
 _GEOMETRY_RE = re.compile(r"^\d{2,5}x\d{2,5}([+-]\d{1,5}){2}$")
 
@@ -90,7 +90,8 @@ class Settings:
     sound_deactivation_enabled: bool = True
     sound_deactivation_path: str = field(default_factory=default_deactivation_sound)
 
-    network_module: str = "null"
+    network_module: str = "process"
+    network_process: str = "RobloxPlayerBeta.exe"
     window_geometry: str = ""
 
     # ------------------------------------------------------------------ I/O
@@ -132,6 +133,10 @@ class Settings:
                 data.get("sound_deactivation_path"), defaults.sound_deactivation_path, 4096
             ),
             network_module=_as_choice(data.get("network_module"), VALID_MODULES, defaults.network_module),
+            network_process=_as_text(
+                data.get("network_process"), defaults.network_process, 256
+            ).strip()
+            or defaults.network_process,
             window_geometry=_as_text(data.get("window_geometry"), "", 64),
         )
         if settings.window_geometry and not _GEOMETRY_RE.match(settings.window_geometry):
@@ -142,6 +147,12 @@ class Settings:
         clone = Settings.from_dict(self.to_dict())
         clone.keepalive_bytes = list(self.keepalive_bytes)
         return clone
+
+    def process_names(self) -> tuple[str, ...]:
+        """Target process image names (comma or semicolon separated)."""
+        raw = self.network_process.replace(";", ",").split(",")
+        names = tuple(name.strip() for name in raw if name.strip())
+        return names or ("RobloxPlayerBeta.exe",)
 
     # -------------------------------------------------------------- helpers
     def sound_for(self, kind: str) -> tuple[bool, str]:

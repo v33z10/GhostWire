@@ -1,9 +1,11 @@
-"""GhostWire application shell: window, navigation, wiring and persistence."""
+"""GhostWire application shell: compact panel, mini mode and service wiring."""
 
 from __future__ import annotations
 
 import logging
 import queue
+import re
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -14,66 +16,31 @@ from config import ConfigManager, default_activation_sound, default_deactivation
 from core.controller import Controller
 from core.models import Mode
 from core.network import create_network_module
+from core.network.process_module import ProcessUdpNetworkModule
+from core.platform import is_admin, relaunch_as_admin
 from hotkeys.listener import HotkeyEngine
 from hotkeys.model import canonical, ordered_tokens, parse_combo
 from locales import I18n, LOCALES_DIR
 from ui.dialogs import HotkeyDialog, KeepAliveDialog
 from ui.icons import IconManager
-from ui.theme import SIZE_BODY, SIZE_SMALL, SIZE_TINY, Theme
+from ui.theme import SIZE_DISPLAY, SIZE_SMALL, SIZE_TINY, Theme
 from ui.views import DashboardView, SettingsView
-from ui.widgets import IconButton, Toast, Ui
+from ui.widgets import IconButton, Toast, Ui, add_tooltip
 
 LOG = logging.getLogger(__name__)
 
 __all__ = ["GhostWireApp"]
 
+WINDOW_WIDTH = 460
+DEFAULT_HEIGHT = 520
+MIN_HEIGHT = 505
+MINI_HEIGHT = 78
 
-class _NavButton(ctk.CTkButton):
-    def __init__(self, master, ui: Ui, icon: str, text_key: str, command) -> None:
-        self.ui = ui
-        self.icon_name = icon
-        self.text_key = text_key
-        self._selected = False
-        super().__init__(
-            master,
-            text="",
-            image=ui.icon(icon, 18, ui.pair("text_muted")),
-            compound="left",
-            anchor="w",
-            height=42,
-            corner_radius=10,
-            border_width=0,
-            fg_color="transparent",
-            hover_color=ui.pair("surface_alt"),
-            text_color=ui.pair("text_muted"),
-            font=ui.theme.font(SIZE_BODY),
-            command=command,
-        )
-        self.retranslate()
-
-    def set_selected(self, selected: bool) -> None:
-        self._selected = selected
-        self._restyle()
-
-    def retranslate(self) -> None:
-        self.configure(text=self.ui.t(self.text_key))
-        self._restyle()
-
-    def _restyle(self) -> None:
-        ui = self.ui
-        self.configure(
-            fg_color=ui.pair("accent_soft") if self._selected else "transparent",
-            text_color=ui.pair("accent") if self._selected else ui.pair("text_muted"),
-            image=ui.icon(
-                self.icon_name,
-                18,
-                ui.pair("accent") if self._selected else ui.pair("text_muted"),
-            ),
-        )
+_GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]\d+)([+-]\d+)$")
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.0.0"
+    VERSION = "1.1.0"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
@@ -89,7 +56,7 @@ class GhostWireApp(ctk.CTk):
         self.ui = Ui(self._theme, IconManager(), self._i18n)
 
         self._audio = AudioService()
-        self._network = create_network_module(self.settings.network_module)
+        self._network = self._make_network()
         self._controller = Controller(
             self.settings,
             self._network,
@@ -99,6 +66,11 @@ class GhostWireApp(ctk.CTk):
         self._actions: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
         self._modal_open = False
         self._view_name = "control"
+        self._mini = False
+        self._saved_geometry = ""
+        self._probe_at = 0.0
+        self._probe_pids: set[int] = set()
+        self._probe_ports: set[int] = set()
 
         self._configure_window()
         self._build_ui()
@@ -109,7 +81,13 @@ class GhostWireApp(ctk.CTk):
         self.after(120, self._tick)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
-    # ------------------------------------------------------------- properties
+    # ------------------------------------------------------------- services
+    def _make_network(self):
+        return create_network_module(
+            self.settings.network_module,
+            self.settings.process_names(),
+        )
+
     @property
     def controller(self) -> Controller:
         return self._controller
@@ -121,12 +99,18 @@ class GhostWireApp(ctk.CTk):
     # ----------------------------------------------------------------- window
     def _configure_window(self) -> None:
         self.title("GhostWire")
-        geometry = self.settings.window_geometry or "1160x800"
+        geometry = self.settings.window_geometry or f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}"
+        match = _GEOMETRY_RE.match(geometry)
+        if match and int(match.group(1)) == WINDOW_WIDTH:
+            height = max(MIN_HEIGHT, min(1000, int(match.group(2))))
+            geometry = f"{WINDOW_WIDTH}x{height}{match.group(3)}{match.group(4)}"
+        else:
+            geometry = f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}"
         self.geometry(geometry)
-        self.minsize(1020, 700)
-        self.grid_columnconfigure(0, weight=0)
-        self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(0, weight=1)
+        self.minsize(WINDOW_WIDTH, MIN_HEIGHT)
+        self.resizable(False, True)
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1)
         icon_path = Path(__file__).resolve().parent.parent / "assets" / "app.ico"
         if icon_path.is_file():
             try:
@@ -135,166 +119,147 @@ class GhostWireApp(ctk.CTk):
                 LOG.debug("window icon could not be applied", exc_info=True)
 
     def _build_ui(self) -> None:
-        self._build_sidebar()
+        self._build_header()
 
-        main = ctk.CTkFrame(self, fg_color="transparent")
-        main.grid(row=0, column=1, sticky="nsew")
-        main.grid_columnconfigure(0, weight=1)
-        main.grid_rowconfigure(1, weight=1)
-
-        self._build_header(main)
-
-        host = ctk.CTkFrame(main, fg_color="transparent")
-        host.grid(row=1, column=0, sticky="nsew", padx=26, pady=(0, 22))
+        host = ctk.CTkFrame(self, fg_color="transparent")
+        host.grid(row=1, column=0, sticky="nsew", padx=14, pady=(4, 12))
         host.grid_columnconfigure(0, weight=1)
         host.grid_rowconfigure(0, weight=1)
+        self._host = host
 
         self.dashboard = DashboardView(host, self)
         self.dashboard.grid(row=0, column=0, sticky="nsew")
         self.settings_view = SettingsView(host, self)
         self.settings_view.grid(row=0, column=0, sticky="nsew")
         self.settings_view.grid_remove()
-        self._host = host
 
-        self._update_header()
-        self._update_sidebar_status()
-        self._nav_buttons["control"].set_selected(True)
-        self.dashboard.refresh()
+        self._build_mini_bar()
+        self._update_nav_button()
 
-    # ---------------------------------------------------------------- sidebar
-    def _build_sidebar(self) -> None:
+    def _build_header(self) -> None:
         ui = self.ui
-        sidebar = ctk.CTkFrame(self, width=216, fg_color=ui.pair("surface"), corner_radius=0)
-        sidebar.grid(row=0, column=0, sticky="ns")
-        sidebar.grid_propagate(False)
-        sidebar.grid_rowconfigure(3, weight=1)
-        self._sidebar = sidebar
-
-        brand = ctk.CTkFrame(sidebar, fg_color="transparent")
-        brand.grid(row=0, column=0, sticky="ew", padx=22, pady=(24, 30))
-        ctk.CTkLabel(
-            brand,
-            text="",
-            image=ui.icon("logo", 26, ui.pair("accent")),
-            width=30,
-        ).pack(side="left", padx=(0, 10))
-        brand_text = ctk.CTkFrame(brand, fg_color="transparent")
-        brand_text.pack(side="left")
-        ctk.CTkLabel(
-            brand_text,
-            text=ui.t("app.title"),
-            font=ui.theme.font(17, "bold"),
-            text_color=ui.pair("text"),
-            anchor="w",
-        ).pack(anchor="w")
-        self._tagline = ctk.CTkLabel(
-            brand_text,
-            text=ui.t("app.tagline"),
-            font=ui.theme.font(SIZE_TINY),
-            text_color=ui.pair("text_faint"),
-            anchor="w",
-        )
-        self._tagline.pack(anchor="w")
-
-        nav = ctk.CTkFrame(sidebar, fg_color="transparent")
-        nav.grid(row=1, column=0, sticky="ew", padx=12)
-        self._nav_buttons: dict[str, _NavButton] = {}
-        for name, icon, key in (
-            ("control", "power", "nav.control"),
-            ("settings", "sliders", "nav.settings"),
-        ):
-            button = _NavButton(nav, ui, icon, key, command=lambda name=name: self.show_view(name))
-            button.pack(fill="x", pady=2)
-            self._nav_buttons[name] = button
-
-        footer = ctk.CTkFrame(sidebar, fg_color="transparent")
-        footer.grid(row=4, column=0, sticky="ew", padx=22, pady=(0, 20))
-        status = ctk.CTkFrame(footer, fg_color="transparent")
-        status.pack(anchor="w")
-        self._sidebar_dot = ctk.CTkLabel(
-            status,
-            text="",
-            image=ui.icon("dot", 12, ui.pair("text_faint")),
-            width=14,
-        )
-        self._sidebar_dot.pack(side="left", padx=(0, 8))
-        self._sidebar_status = ctk.CTkLabel(
-            status,
-            text=ui.t("status.idle"),
-            font=ui.theme.font(SIZE_TINY, "bold"),
-            text_color=ui.pair("text_muted"),
-        )
-        self._sidebar_status.pack(side="left")
-
-        self._version_label = ctk.CTkLabel(
-            footer,
-            text=ui.t("app.version_label", version=self.VERSION),
-            font=ui.theme.font(SIZE_TINY, mono=True),
-            text_color=ui.pair("text_faint"),
-            anchor="w",
-        )
-        self._version_label.pack(anchor="w", pady=(10, 0))
-
-    # ----------------------------------------------------------------- header
-    def _build_header(self, parent) -> None:
-        ui = self.ui
-        header = ctk.CTkFrame(parent, fg_color="transparent", height=84)
-        header.grid(row=0, column=0, sticky="ew", padx=26, pady=(18, 10))
-        header.grid_columnconfigure(0, weight=1)
+        header = ctk.CTkFrame(self, fg_color="transparent", height=48)
+        header.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 2))
+        header.grid_columnconfigure(1, weight=1)
         header.grid_propagate(False)
+        self._header = header
 
-        titles = ctk.CTkFrame(header, fg_color="transparent")
-        titles.grid(row=0, column=0, sticky="w")
-        self._page_title = ctk.CTkLabel(
-            titles,
-            text="",
-            font=ui.theme.font(24, "bold"),
+        self.brand_chip = IconButton(
+            header,
+            ui,
+            "logo",
+            button_size=28,
+            tint=ui.pair("accent"),
+            command=lambda: self.show_view("control"),
+            tooltip=lambda: ui.t("app.title"),
+        )
+        self.brand_chip.configure(fg_color=ui.pair("accent_soft"), hover_color=ui.pair("accent_soft"))
+        self.brand_chip.grid(row=0, column=0, sticky="w")
+
+        self.brand_label = ctk.CTkLabel(
+            header,
+            text="GhostWire",
+            font=ui.theme.font(15, "bold", display=True),
             text_color=ui.pair("text"),
             anchor="w",
         )
-        self._page_title.pack(anchor="w")
-        self._page_subtitle = ctk.CTkLabel(
-            titles,
-            text="",
-            font=ui.theme.font(SIZE_SMALL),
-            text_color=ui.pair("text_muted"),
-            anchor="w",
+        self.brand_label.grid(row=0, column=1, sticky="w", padx=(8, 0))
+
+        actions = ctk.CTkFrame(header, fg_color="transparent")
+        actions.grid(row=0, column=2, sticky="e")
+        self.mini_button = IconButton(
+            actions,
+            ui,
+            "chevron-down",
+            button_size=28,
+            command=lambda: self.set_mini(True),
+            tooltip=lambda: ui.t("header.mini"),
         )
-        self._page_subtitle.pack(anchor="w", pady=(2, 0))
-
-        controls = ctk.CTkFrame(header, fg_color="transparent")
-        controls.grid(row=0, column=1, sticky="e")
-
-        self._language_control = ctk.CTkSegmentedButton(
-            controls,
-            values=["EN", "RU"],
-            width=96,
-            height=32,
-            corner_radius=9,
-            font=ui.theme.font(SIZE_TINY, "bold"),
-            fg_color=ui.pair("surface"),
-            selected_color=ui.pair("accent"),
-            selected_hover_color=ui.pair("accent_hover"),
-            unselected_color=ui.pair("surface"),
-            unselected_hover_color=ui.pair("surface_alt"),
-            text_color=ui.pair("text"),
-            command=lambda value: self.set_language(value.lower()),
-        )
-        self._language_control.set(self.settings.language.upper())
-        self._language_control.pack(side="left", padx=(0, 8))
-
-        self._theme_button = IconButton(
-            controls,
+        self.mini_button.pack(side="left", padx=(0, 1))
+        self.theme_button = IconButton(
+            actions,
             ui,
             "contrast",
+            button_size=28,
             command=self.toggle_theme,
-            size=18,
-            button_size=34,
             tooltip=lambda: ui.t(
                 "theme.toggle_light" if self.settings.theme == "dark" else "theme.toggle_dark"
             ),
         )
-        self._theme_button.pack(side="left", padx=(0, 8))
+        self.theme_button.pack(side="left", padx=(0, 1))
+        self.nav_button = IconButton(
+            actions,
+            ui,
+            "sliders",
+            button_size=28,
+            command=self._toggle_view,
+        )
+        self.nav_button.pack(side="left")
+        add_tooltip(
+            self.nav_button,
+            ui,
+            lambda: ui.t("header.back" if self._view_name == "settings" else "header.settings"),
+        )
+
+    def _build_mini_bar(self) -> None:
+        ui = self.ui
+        bar = ctk.CTkFrame(self, fg_color="transparent", height=MINI_HEIGHT - 16)
+        bar.grid(row=0, column=0, rowspan=2, sticky="nsew", padx=12, pady=8)
+        bar.grid_columnconfigure(3, weight=1)
+        bar.grid_rowconfigure(0, weight=1)
+        bar.grid_propagate(False)
+        self._mini_bar = bar
+
+        self._mini_dot = ctk.CTkLabel(
+            bar, text="", image=ui.icon("dot", 11, ui.pair("text_faint")), width=13
+        )
+        self._mini_dot.grid(row=0, column=0, sticky="w")
+        self._mini_status = ctk.CTkLabel(
+            bar,
+            text="",
+            font=ui.theme.font(SIZE_DISPLAY - 10, "bold", display=True),
+            text_color=ui.pair("text"),
+            anchor="w",
+        )
+        self._mini_status.grid(row=0, column=1, sticky="w", padx=(7, 8))
+        self._mini_mode = ctk.CTkLabel(
+            bar,
+            text="",
+            font=ui.theme.font(SIZE_TINY),
+            text_color=ui.pair("text_muted"),
+            anchor="w",
+        )
+        self._mini_mode.grid(row=0, column=2, sticky="w")
+
+        self._mini_timer = ctk.CTkLabel(
+            bar,
+            text="",
+            font=ui.theme.font(SIZE_SMALL, mono=True),
+            text_color=ui.pair("text_muted"),
+            anchor="e",
+        )
+        self._mini_timer.grid(row=0, column=3, sticky="e", padx=(6, 10))
+
+        self._mini_button = ctk.CTkButton(
+            bar,
+            text="",
+            width=96,
+            height=32,
+            corner_radius=9,
+            font=ui.theme.font(SIZE_SMALL, "bold", display=True),
+            command=self.toggle_session,
+        )
+        self._mini_button.grid(row=0, column=4, sticky="e")
+        self._mini_expand = IconButton(
+            bar,
+            ui,
+            "chevron-up",
+            button_size=28,
+            command=lambda: self.set_mini(False),
+            tooltip=lambda: ui.t("header.expand"),
+        )
+        self._mini_expand.grid(row=0, column=5, sticky="e", padx=(4, 0))
+        bar.grid_remove()
 
     # -------------------------------------------------------------- navigation
     def show_view(self, name: str) -> None:
@@ -309,31 +274,82 @@ class GhostWireApp(ctk.CTk):
             self.dashboard.grid()
             self.dashboard.refresh()
         self._view_name = name
-        for key, button in self._nav_buttons.items():
-            button.set_selected(key == name)
-        self._update_header()
+        self._update_nav_button()
+        self.dashboard.refresh()
 
-    def _update_header(self) -> None:
+    def _toggle_view(self) -> None:
+        self.show_view("control" if self._view_name == "settings" else "settings")
+
+    def _update_nav_button(self) -> None:
         if self._view_name == "settings":
-            title = self.ui.t("settings.title")
-            subtitle = self.ui.t("settings.subtitle")
+            self.nav_button.set_icon("chevron-left", self.ui.pair("text"))
         else:
-            title = self.ui.t("nav.control")
-            subtitle = self.ui.t("app.tagline")
-        self._page_title.configure(text=title)
-        self._page_subtitle.configure(text=subtitle)
+            self.nav_button.set_icon("sliders", self.ui.pair("text_muted"))
+        self.nav_button.configure(command=lambda: self.show_view("control" if self._view_name == "settings" else "settings"))
 
-    def _update_sidebar_status(self) -> None:
-        active = self.controller.is_active
-        if getattr(self, "_sidebar_active", None) == active:
+    # ------------------------------------------------------------------- mini
+    def set_mini(self, mini: bool) -> None:
+        if mini == self._mini:
             return
-        self._sidebar_active = active
-        color = self.ui.pair("success") if active else self.ui.pair("text_faint")
-        self._sidebar_dot.configure(image=self.ui.icon("dot", 12, color))
-        self._sidebar_status.configure(
-            text=self.ui.t("status.active" if active else "status.idle"),
-            text_color=self.ui.pair("success") if active else self.ui.pair("text_muted"),
+        geometry = self.geometry()
+        match = _GEOMETRY_RE.match(geometry)
+        x = int(match.group(3)) if match else 0
+        y = int(match.group(4)) if match else 0
+
+        self._mini = mini
+        if mini:
+            self._saved_geometry = geometry
+            self._header.grid_remove()
+            self._host.grid_remove()
+            self._mini_bar.grid()
+            self.minsize(WINDOW_WIDTH, MINI_HEIGHT)
+            self.resizable(False, False)
+            self.geometry(f"{WINDOW_WIDTH}x{MINI_HEIGHT}+{x}+{y}")
+            self.mini_button.configure(image=self.ui.icon("chevron-up", 16, self.ui.pair("text_muted")))
+            self._refresh_mini()
+        else:
+            self._mini_bar.grid_remove()
+            self._header.grid()
+            self._host.grid()
+            self.minsize(WINDOW_WIDTH, MIN_HEIGHT)
+            self.resizable(False, True)
+            restore = self._saved_geometry or f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}"
+            match = _GEOMETRY_RE.match(restore)
+            if match:
+                self.geometry(f"{match.group(1)}x{match.group(2)}+{x}+{y}")
+            else:
+                self.geometry(f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}+{x}+{y}")
+            self.mini_button.configure(image=self.ui.icon("chevron-down", 16, self.ui.pair("text_muted")))
+            self.dashboard.refresh()
+
+    def _refresh_mini(self) -> None:
+        ui = self.ui
+        active = self.controller.is_active
+        color = ui.pair("success") if active else ui.pair("text_muted")
+        self._mini_dot.configure(image=ui.icon("dot", 11, color))
+        self._mini_status.configure(
+            text=ui.t("status.active" if active else "status.idle"), text_color=color
         )
+        self._mini_mode.configure(text=ui.t(f"mode.{self.controller.mode.value}"))
+        remaining = self.controller.remaining_seconds() if active else None
+        if remaining is not None and self.settings.auto_shutdown_enabled:
+            self._mini_timer.configure(text=_clock(remaining))
+        else:
+            self._mini_timer.configure(text="")
+        if active:
+            self._mini_button.configure(
+                text=ui.t("action.stop"),
+                fg_color=ui.pair("danger"),
+                hover_color=ui.pair("danger_hover"),
+                text_color=("#FFFFFF", "#1A0B10"),
+            )
+        else:
+            self._mini_button.configure(
+                text=ui.t("action.start"),
+                fg_color=ui.pair("accent"),
+                hover_color=ui.pair("accent_hover"),
+                text_color=("#FFFFFF", "#07110D"),
+            )
 
     # ----------------------------------------------------------- controller ops
     def toggle_session(self) -> None:
@@ -350,7 +366,6 @@ class GhostWireApp(ctk.CTk):
         self._refresh_views()
 
     def apply_settings(self) -> None:
-        """Re-apply mutable settings to the running controller."""
         self.controller.apply_settings(self.settings)
 
     def set_keepalive_enabled(self, enabled: bool) -> None:
@@ -386,6 +401,96 @@ class GhostWireApp(ctk.CTk):
         self._save()
         self._refresh_views()
 
+    # ------------------------------------------------------------------ network
+    def set_network_module(self, key: str) -> None:
+        key = "null" if key == "null" else "process"
+        if key == self.settings.network_module:
+            return
+        self.settings.network_module = key
+        self._rebuild_network()
+        self._save()
+        self._refresh_views()
+
+    def set_network_process(self, value: str) -> None:
+        value = (value or "").strip()
+        if not value:
+            self.show_toast(self.ui.t("settings.process_required"), "warning")
+            self._refresh_views()
+            return
+        if value == self.settings.network_process:
+            return
+        self.settings.network_process = value
+        self._rebuild_network()
+        self._save()
+        self._refresh_views()
+        self.show_toast(self.ui.t("settings.saved"), "success")
+
+    def _rebuild_network(self) -> None:
+        if self.controller.is_active:
+            self.controller.stop("module_change")
+        self.controller.replace_network(self._make_network())
+        self._probe_at = 0.0
+        self._probe_pids = set()
+        self._probe_ports = set()
+
+    def is_elevated(self) -> bool:
+        return is_admin()
+
+    def _probe(self) -> tuple[set[int], set[int]]:
+        module = self.controller.network
+        now = time.monotonic()
+        if now - self._probe_at < 2.0:
+            return self._probe_pids, self._probe_ports
+        self._probe_at = now
+        if isinstance(module, ProcessUdpNetworkModule):
+            try:
+                self._probe_pids, self._probe_ports = module.probe()
+            except Exception:  # noqa: BLE001 - endpoint table read
+                LOG.debug("process probe failed", exc_info=True)
+                self._probe_pids, self._probe_ports = set(), set()
+        else:
+            self._probe_pids, self._probe_ports = set(), set()
+        return self._probe_pids, self._probe_ports
+
+    def network_state(self) -> dict[str, Any]:
+        ui = self.ui
+        module = self.controller.network
+        if not isinstance(module, ProcessUdpNetworkModule):
+            return {"text": ui.t("network.simulation"), "kind": "muted", "elevate": False}
+        if not is_admin():
+            return {"text": ui.t("network.admin_required"), "kind": "warning", "elevate": True}
+
+        pids, ports = self._probe()
+        primary = module.process_names[0] if module.process_names else self.settings.network_process
+        if not pids:
+            return {
+                "text": ui.t("network.process_missing", process=primary),
+                "kind": "warning",
+                "elevate": False,
+            }
+        if not ports:
+            return {"text": ui.t("network.waiting_match"), "kind": "muted", "elevate": False}
+        return {
+            "text": ui.t("network.ready", process=primary, count=len(ports)),
+            "kind": "ok",
+            "elevate": False,
+        }
+
+    def request_elevation(self) -> None:
+        if is_admin():
+            self.show_toast(self.ui.t("settings.admin_yes"), "info")
+            return
+        if relaunch_as_admin():
+            self._save()
+            try:
+                if self.controller.is_active:
+                    self.controller.stop("elevate")
+                self._hotkeys.stop()
+            finally:
+                self.destroy()
+            return
+        self.show_toast(self.ui.t("error.elevation"), "error")
+
     # --------------------------------------------------------------- hotkeys
     def _bind_hotkeys(self) -> None:
         self._hotkeys = HotkeyEngine(on_trigger=self._on_hotkey)
@@ -402,7 +507,6 @@ class GhostWireApp(ctk.CTk):
             )
 
     def _on_hotkey(self) -> None:
-        # Called from the pynput listener thread — bounce to the UI thread.
         self.post(self._toggle_from_hotkey)
 
     def _toggle_from_hotkey(self) -> None:
@@ -414,13 +518,19 @@ class GhostWireApp(ctk.CTk):
         parsed = parse_combo(self.settings.hotkey or "")
         return ordered_tokens(parsed) if parsed else []
 
+    def hotkey_label(self) -> str:
+        tokens = self.hotkey_tokens()
+        return self.ui.i18n.format_combo(tokens) if tokens else self.ui.t("hotkey.none")
+
     def set_hotkey(self, combo: str) -> None:
         self.settings.hotkey = canonical(parse_combo(combo))
         self._hotkeys.set_combo(self.settings.hotkey)
         self._save()
         tokens = self.hotkey_tokens()
         self.show_toast(
-            self.ui.t("hotkey.set", combo=self.ui.i18n.format_combo(tokens)) if tokens else self.ui.t("hotkey.cleared"),
+            self.ui.t("hotkey.set", combo=self.ui.i18n.format_combo(tokens))
+            if tokens
+            else self.ui.t("hotkey.cleared"),
             "success",
         )
         self._refresh_views()
@@ -448,8 +558,7 @@ class GhostWireApp(ctk.CTk):
         self._with_modal(self._show_hotkey_dialog)
 
     def _show_hotkey_dialog(self) -> None:
-        tokens = self.hotkey_tokens()
-        dialog = HotkeyDialog(self, self, tokens, on_saved=self.set_hotkey)
+        dialog = HotkeyDialog(self, self, self.hotkey_tokens(), on_saved=self.set_hotkey)
         self.wait_window(dialog)
 
     # ------------------------------------------------------------- keep-alive
@@ -466,7 +575,6 @@ class GhostWireApp(ctk.CTk):
         self.wait_window(dialog)
 
     def _with_modal(self, opener: Callable[[], None]) -> None:
-        """Run a modal dialog with global hotkeys temporarily muted."""
         self._modal_open = True
         was_enabled = self.settings.hotkey_enabled
         self._hotkeys.set_enabled(False)
@@ -544,42 +652,43 @@ class GhostWireApp(ctk.CTk):
         self.set_theme("light" if self.settings.theme == "dark" else "dark")
 
     def _retranslate(self) -> None:
-        ui = self.ui
-        self._tagline.configure(text=ui.t("app.tagline"))
-        self._version_label.configure(text=ui.t("app.version_label", version=self.VERSION))
-        self._language_control.set(self.settings.language.upper())
-        for button in self._nav_buttons.values():
-            button.retranslate()
-        self._update_header()
-        self._sidebar_active = None
-        self._update_sidebar_status()
         self.dashboard.retranslate()
         self.settings_view.retranslate()
+        self._refresh_mini()
+        self._refresh_views()
 
     # ------------------------------------------------------------------ events
     def _on_controller_event(self, event: tuple[str, dict[str, Any]]) -> None:
         kind, payload = event
         if kind == "activated":
-            mode_key = payload.get("mode", "freeze")
             self.show_toast(
-                self.ui.t("toast.activated", mode=self.ui.t(f"mode.{mode_key}")), "success"
+                self.ui.t("toast.activated", mode=self.ui.t(f"mode.{payload.get('mode', 'freeze')}")),
+                "success",
             )
         elif kind == "deactivated" and payload.get("reason") != "auto":
             self.show_toast(self.ui.t("toast.deactivated"), "info")
         elif kind == "auto_stopped":
             self.show_toast(self.ui.t("toast.auto_stopped"), "warning")
         elif kind == "error":
-            self.show_toast(
-                self.ui.t("error.network", error=payload.get("error", "")), "error"
-            )
+            self.show_toast(self._network_error_text(payload), "error")
         self._refresh_views()
+
+    def _network_error_text(self, payload: dict[str, Any]) -> str:
+        code = str(payload.get("code", "generic"))
+        key = f"error.code.{code}"
+        text = self.ui.i18n.t(key, error=payload.get("error", ""))
+        if text == key:
+            return self.ui.t("error.network", error=payload.get("error", ""))
+        return text
 
     def _refresh_views(self) -> None:
         try:
-            self.dashboard.refresh()
-            if self._view_name == "settings":
+            if self._view_name == "control":
+                self.dashboard.refresh()
+            else:
                 self.settings_view.refresh()
-            self._update_sidebar_status()
+            if self._mini:
+                self._refresh_mini()
         except Exception:  # pragma: no cover - a rendering glitch must not kill the app
             LOG.exception("view refresh failed")
 
@@ -593,7 +702,6 @@ class GhostWireApp(ctk.CTk):
 
     # ------------------------------------------------------------------- loop
     def post(self, callback: Callable[[], None]) -> None:
-        """Thread-safe: schedule ``callback`` on the Tk thread."""
         self._actions.put(callback)
 
     def _drain_actions(self) -> None:
@@ -611,9 +719,10 @@ class GhostWireApp(ctk.CTk):
     def _tick(self) -> None:
         try:
             self.controller.tick()
-            if self._view_name == "control":
+            if self._mini:
+                self._refresh_mini()
+            elif self._view_name == "control":
                 self.dashboard.refresh()
-            self._update_sidebar_status()
         except Exception:  # pragma: no cover
             LOG.exception("tick failed")
         self.after(250, self._tick)
@@ -630,9 +739,20 @@ class GhostWireApp(ctk.CTk):
             if self.controller.is_active:
                 self.controller.stop("shutdown")
             self._hotkeys.stop()
-            if self.state() == "normal":
-                self.settings.window_geometry = self.geometry()
+            if Toast._active is not None:
+                Toast._active.destroy()
+            if not self._mini and self.state() == "normal":
+                geometry = self.geometry()
+                if _GEOMETRY_RE.match(geometry):
+                    self.settings.window_geometry = geometry
+            elif self._saved_geometry and _GEOMETRY_RE.match(self._saved_geometry):
+                self.settings.window_geometry = self._saved_geometry
             self._save()
         finally:
             self._audio.stop_all()
             self.destroy()
+
+
+def _clock(seconds: float) -> str:
+    total = max(0, int(seconds + 0.999))
+    return f"{total // 60:02d}:{total % 60:02d}"

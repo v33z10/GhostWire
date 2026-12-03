@@ -1,43 +1,59 @@
 # GhostWire
 
-GhostWire is a Windows desktop tool for controlling game traffic on demand: hold the connection for a chosen window of time, then release it. It ships with two hold strategies, a keep-alive byte bypass, an auto-shutdown timer, global shortcuts (keyboard and mouse), separate sounds for start and stop, instant English/Russian switching, and a dark or light interface built with CustomTkinter.
+A compact always-on-top panel for holding game traffic on demand. GhostWire resolves a target process, collects its UDP sockets, and filters only those through WinDivert, so the two hold modes affect the game and nothing else on the machine.
 
-The packet layer is deliberately isolated: the application talks to a `NetworkModule` interface, so you can plug in a backend tailored to a specific game without touching the UI.
+The window is 460x520 and can collapse into a 460x78 mini bar while you play.
 
 ## Screenshots
 
-| Control, dark | Control, light |
+| Control panel | Mini bar over the game |
 | --- | --- |
-| ![Control dark](docs/screenshot-control-dark.png) | ![Control light](docs/screenshot-control-light.png) |
+| ![Control panel](docs/screenshot-control-dark.png) | ![Mini bar](docs/screenshot-mini.png) |
 
-| Settings | Hotkey recorder |
+| Light theme | Settings |
 | --- | --- |
-| ![Settings](docs/screenshot-settings-dark.png) | ![Hotkey dialog](docs/screenshot-dialog-hotkey.png) |
+| ![Light theme](docs/screenshot-control-light.png) | ![Settings](docs/screenshot-settings-dark.png) |
 
-Russian interface and the keep-alive editor:
-
-| Control, Russian | Keep-Alive bytes |
+| Russian interface | Hotkey recorder |
 | --- | --- |
-| ![Control Russian](docs/screenshot-control-dark-ru.png) | ![Keep-Alive dialog](docs/screenshot-dialog-keepalive.png) |
+| ![Russian interface](docs/screenshot-control-dark-ru.png) | ![Hotkey recorder](docs/screenshot-dialog-hotkey.png) |
 
 ## Features
 
-- **Two modes.** `Freeze` holds inbound updates, `Teleport` holds outbound input. Both are selected from a segmented control on the main screen.
-- **Keep-Alive.** A list of hex byte patterns that always pass the filter, so the game keeps its heartbeat and does not drop the session after 10-15 seconds.
-- **Auto-shutdown.** A countdown in seconds that deactivates the session automatically and shows the remaining time.
-- **Global hotkeys.** Record any combination, including mouse buttons (left, right, middle, side buttons). Re-pressing the combination stops the session early.
-- **Strict hotkeys (on by default).** With strict mode the combination only fires when every other key is released; without it you can hold `W` and press the shortcut mid-movement.
-- **Always on top.** Keeps the window above the game.
-- **Sound cues.** Separate enable switches, file pickers, previews and reset-to-Windows-default for activation and deactivation sounds.
-- **Instant localisation.** English and Russian, switchable at any time without a restart. All strings live in `locales/en.json` and `locales/ru.json`.
-- **Own icon set.** 30 vector icons rendered to PNG at 1x/2x/3x in both light and dark variants, plus editable SVG sources. No emoji anywhere in the interface.
-- **Persistent settings.** Everything is stored in `config.json` next to the executable and validated on load.
+- **Process-scoped traffic hold.** The filter is built from the target process' own UDP ports; other applications are never touched.
+- **Freeze and Teleport.** Inbound hold and outbound hold, selected from the panel.
+- **Keep-Alive.** Hex byte patterns that always pass the filter, so the game keeps its heartbeat.
+- **Auto-shutdown.** Countdown in seconds with a live timer.
+- **Global hotkeys.** Keyboard combinations and mouse buttons, with strict mode on by default.
+- **Always on top.** The panel stays above the game; mini mode reduces it to a single bar.
+- **Sound cues.** Separate activation and deactivation sounds, file pickers, previews and reset.
+- **English and Russian**, switched instantly without a restart.
+- **Own icon set** (33 vector icons, light and dark variants, 1x/2x/3x) and a dark or light theme built with CustomTkinter.
+
+## How traffic control works
+
+1. On activation GhostWire resolves the target image name to PIDs (`psutil`).
+2. It reads the Windows UDP endpoint table (`GetExtendedUdpTable`) and collects the local ports owned by those PIDs.
+3. It opens a WinDivert handle with a filter limited to exactly those ports:
+
+   ```text
+   udp and ((udp.SrcPort == 53640 or udp.DstPort == 53640) or ...)
+   ```
+
+4. The packet thread re-injects everything except the held direction:
+   - `Freeze` drops inbound packets: the client stops receiving server updates, so opponents freeze on your screen while your input still reaches the server.
+   - `Teleport` drops outbound packets: the server stops receiving your input, so you appear frozen to other players while you still see them.
+5. A monitor thread refreshes the port list every two seconds and reopens the handle when the game opens new sockets.
+6. Packets containing a keep-alive byte pattern always bypass the hold.
+
+Because the filter never matches the whole machine, unrelated UDP traffic is left alone. The default target is `RobloxPlayerBeta.exe`.
 
 ## Requirements
 
 - Windows 10 or Windows 11
-- Python 3.10 or newer (developed and tested on 3.15)
-- Administrator rights for the WinDivert backend (not required for the default simulation module)
+- Python 3.10 or newer (developed on 3.15)
+- Administrator rights for real traffic control (WinDivert installs a kernel driver)
+- Optional: `ffmpeg` on `PATH` for `.m4a` sounds
 
 ## Quick start
 
@@ -50,131 +66,35 @@ pip install -r requirements.txt
 python main.py
 ```
 
-The application starts with the safe `null` network module: the interface, hotkeys, sounds, timer and keep-alive bookkeeping all work, but no packets are modified. Switch to the real backend in `config.json` when you are ready:
+Then:
 
-```json
-"network_module": "pydivert"
-```
+1. If the bottom strip says **Administrator rights required**, click **Elevate** and confirm the UAC prompt.
+2. Start the game and join a match.
+3. Wait until the strip shows **RobloxPlayerBeta.exe · N sockets**.
+4. Press **Start** or the hotkey. The status changes to ACTIVE and the timer appears if auto-shutdown is enabled.
 
-## Build an executable
+## If it looks like nothing happens
 
-```powershell
-python -m pip install pyinstaller
-python -m PyInstaller --noconfirm --clean GhostWire.spec
-```
+| What the panel shows | Meaning | Fix |
+| --- | --- | --- |
+| Simulation — traffic is not modified | Backend is set to simulation | Settings > Traffic > Backend > Process |
+| Administrator rights required | WinDivert cannot start without elevation | Click Elevate, or run the exe as administrator |
+| Not running: RobloxPlayerBeta.exe | The image name does not match a running process | Settings > Traffic > Target process |
+| Waiting for UDP traffic | The process has no UDP sockets yet | Join a match, then press Start again |
+| Session starts, no visible effect | Hold window too short, or the game reconnects quickly | Hold for 3-10 seconds and watch the other players |
 
-or use the helper script:
+Both modes only become visible after a few seconds of held traffic, and the game may resynchronise immediately after release.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
-```
+## Modes
 
-The result is `dist\GhostWire.exe`, a single file with the icons and locales embedded. On first run it creates `config.json` next to the executable. Start it as administrator if you use the WinDivert backend.
+| Mode | Dropped direction | What you see | What others see |
+| --- | --- | --- | --- |
+| Freeze | Inbound | Opponents stop moving | You keep moving normally |
+| Teleport | Outbound | Opponents keep moving | You appear frozen |
 
-## Project layout
+Select the mode before starting a session. Switching during an active session is supported and applies immediately.
 
-```text
-GhostWire/
-├── main.py                     # entry point, logging, window bootstrap
-├── config/                     # typed settings + atomic JSON persistence
-│   ├── paths.py                # app dir, config path, Windows sound defaults
-│   ├── settings.py             # Settings dataclass and validation
-│   └── manager.py              # load/save with quarantine of broken files
-├── core/
-│   ├── controller.py           # session state machine, timer, sound cues
-│   ├── models.py               # Mode / Status enums
-│   └── network/
-│       ├── base.py             # NetworkModule interface
-│       ├── null_module.py      # pass-through simulation (default)
-│       ├── pydivert_module.py  # WinDivert packet loop with extension hooks
-│       ├── patterns.py         # hex byte-pattern parsing
-│       └── __init__.py         # backend factory
-├── hotkeys/
-│   ├── model.py                # token parsing, canonical order, aliases
-│   ├── vkmap.py                # virtual-key codes to tokens (layout safe)
-│   ├── listener.py             # global engine, strict-mode evaluation
-│   └── recorder.py             # capture dialog backend
-├── audio/player.py             # pygame mixer, ffmpeg fallback, winsound fallback
-├── locales/                    # en.json, ru.json, runtime translator
-├── ui/
-│   ├── app.py                  # window shell, navigation, wiring
-│   ├── theme.py                # palettes, fonts, colour pairs
-│   ├── icons.py                # themed icon cache with runtime tinting
-│   ├── widgets.py              # cards, segmented control, switches, toasts
-│   ├── views/                  # dashboard and settings
-│   └── dialogs/                # hotkey recorder and keep-alive editor
-├── assets/
-│   ├── app.ico
-│   └── icons/                  # dark/, light/, mask/, svg/ + 1x/2x/3x PNGs
-├── tools/
-│   ├── build_icons.py          # regenerates the icon set and contact sheets
-│   └── selfcheck.py            # contract and UI smoke tests
-└── docs/                       # screenshots and icon sheets
-```
-
-## Plugging in a game-specific network module
-
-`core/network/base.py` defines the contract:
-
-```python
-class NetworkModule(ABC):
-    def activate(self, mode: Mode) -> None: ...
-    def deactivate(self) -> None: ...
-    def set_mode(self, mode: Mode) -> None: ...
-    def set_keepalive_bytes(self, patterns: Sequence[str]) -> None: ...
-    @property
-    def is_active(self) -> bool: ...
-```
-
-The bundled `PyDivertNetworkModule` implements the handle lifecycle, a worker thread, keep-alive matching and mode-aware dropping. Two hooks are meant to be overridden:
-
-```python
-from core.models import Mode
-from core.network.pydivert_module import PyDivertNetworkModule
-
-
-class MyGameModule(PyDivertNetworkModule):
-    """Example: hold everything except the heartbeat on port 27015."""
-
-    name = "mygame"
-    description = "My game backend"
-
-    def _should_hold(self, packet) -> bool:
-        if packet.dst_port != 27015 and packet.src_port != 27015:
-            return False
-        return super()._should_hold(packet)
-
-    def _on_keepalive(self, packet, handle) -> None:
-        # Craft the echo reply here, then re-inject it:
-        #   reply = copy.deepcopy(packet)
-        #   reply.src_addr, reply.dst_addr = packet.dst_addr, packet.src_addr
-        #   reply.src_port, reply.dst_port = packet.dst_port, packet.src_port
-        #   reply.payload = build_echo_reply(packet.payload)
-        #   handle.send(reply)
-        return None
-```
-
-Register it in `core/network/__init__.py`:
-
-```python
-if key == "mygame":
-    return MyGameModule()
-```
-
-and select it in `config.json`:
-
-```json
-"network_module": "mygame"
-```
-
-Notes on the bundled loop:
-
-- `Freeze` drops inbound packets, `Teleport` drops outbound packets.
-- Packets containing any configured keep-alive pattern bypass the hold and are forwarded.
-- The worker thread never raises into the UI: failures are recorded in `last_error` and reported through the controller event stream.
-- WinDivert installs a kernel driver, so `activate()` requires administrator rights.
-
-## Keep-Alive byte patterns
+## Keep-Alive
 
 Patterns are hex bytes in any of these forms:
 
@@ -184,27 +104,35 @@ Patterns are hex bytes in any of these forms:
 0x1F2BA0
 ```
 
-The dialog accepts one pattern per row and validates them before saving. To find the right bytes, capture the game's traffic in Wireshark (or with the module's own logging), look for the small UDP packet the client and server exchange every second or two, and copy the identifying bytes from its payload.
+Open the editor with the code icon in the Keep-Alive tile. To find useful bytes, capture the game's traffic in Wireshark and look at the small UDP packet the client sends every second or two; the pattern match is a plain substring search over the UDP payload.
 
 ## Hotkeys
 
 - Default: `Ctrl+Shift+G`, strict mode enabled.
-- Recording accepts modifiers plus one key, or a mouse button: `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_x1`, `mouse_x2`.
-- Keys are resolved through Windows virtual-key codes, so the shortcut works the same on any keyboard layout.
-- Strict mode compares the pressed set exactly: with `W` held the combination is ignored until you release it. Loose mode accepts the combination as a subset of whatever is held.
-- The engine fires once per press and re-arms only after the combination is released, so auto-repeat cannot toggle the session repeatedly.
+- The recorder accepts modifiers plus a key, or a mouse button: `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_x1`, `mouse_x2`.
+- Keys are resolved through Windows virtual-key codes, so the shortcut works on any keyboard layout.
+- Strict mode requires the pressed set to match the combination exactly: with `W` held the shortcut is ignored until you release it. Loose mode fires as soon as the combination is held.
+- One press triggers one toggle; the engine re-arms only after the combination is released.
+- If the game runs elevated, GhostWire must run elevated too, otherwise Windows does not deliver global input to it.
 
-If a shortcut does not fire while the game is focused, the game is probably running elevated. Start GhostWire as administrator as well: Windows does not deliver global input from a normal process to an elevated window.
+## Compact panel and mini mode
 
-## Configuration reference
+- The panel opens at 460x520 and remembers its height and position in `config.json`.
+- The chevron in the header collapses it to a 460x78 bar with status, mode, timer and the Start button.
+- The expand button restores the previous geometry.
+- Always on top is enabled by default, so the bar stays above the game.
 
-`config.json` next to the executable:
+## Configuration
+
+`config.json` next to the executable (or the project root when running from source):
 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `language` | `"en"` / `"ru"` | Interface language |
 | `theme` | `"dark"` / `"light"` | Appearance |
-| `mode` | `"freeze"` / `"teleport"` | Last selected hold strategy |
+| `mode` | `"freeze"` / `"teleport"` | Last selected mode |
+| `network_module` | `"process"` / `"null"` | Real backend or simulation |
+| `network_process` | string | Target image name; several names may be comma-separated |
 | `keepalive_enabled` | bool | Keep-Alive switch |
 | `keepalive_bytes` | list of strings | Hex byte patterns |
 | `auto_shutdown_enabled` | bool | Auto-shutdown switch |
@@ -212,89 +140,168 @@ If a shortcut does not fire while the game is focused, the game is probably runn
 | `hotkey_enabled` | bool | Global shortcut switch |
 | `hotkey` | string | Canonical combination, for example `ctrl+shift+g` |
 | `strict_hotkey` | bool | Strict-mode switch |
-| `always_on_top` | bool | Window stays above other windows |
+| `always_on_top` | bool | Keep the panel above other windows |
 | `sound_activation_enabled` | bool | Play a sound on start |
 | `sound_activation_path` | string | Activation sound file |
 | `sound_deactivation_enabled` | bool | Play a sound on stop |
 | `sound_deactivation_path` | string | Deactivation sound file |
-| `network_module` | `"null"` / `"pydivert"` | Backend selection |
-| `window_geometry` | string | Last window position and size |
+| `window_geometry` | string | Last panel position and size |
 
-Invalid values are replaced with defaults, and a corrupt file is renamed to `config.json.broken` instead of crashing the application.
+A corrupt file is renamed to `config.json.broken` instead of crashing the app.
+
+## Build an executable
+
+```powershell
+python -m pip install pyinstaller
+python -m PyInstaller --noconfirm --clean GhostWire.spec
+```
+
+or:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
+```
+
+The result is `dist\GhostWire.exe` with icons and locales embedded. The WinDivert driver is bundled through `pydivert`; run the executable as administrator to use real traffic control.
+
+## Project layout
+
+```text
+GhostWire/
+├── main.py                     # entry point, logging, window bootstrap
+├── config/                     # typed settings + atomic JSON persistence
+├── core/
+│   ├── controller.py           # session state machine, timer, sound cues
+│   ├── platform.py             # administrator checks and elevation
+│   ├── models.py               # Mode / Status
+│   └── network/
+│       ├── base.py             # NetworkModule interface
+│       ├── process_module.py   # WinDivert UDP hold for a process
+│       ├── udp_table.py        # GetExtendedUdpTable wrapper
+│       ├── null_module.py      # simulation backend
+│       ├── patterns.py         # hex byte-pattern parsing
+│       └── __init__.py         # backend factory
+├── hotkeys/                    # token model, VK map, engine, recorder
+├── audio/player.py             # pygame mixer with graceful fallbacks
+├── locales/                    # en.json, ru.json, runtime translator
+├── ui/                         # compact shell, theme, icons, views, dialogs
+├── assets/icons/               # dark/, light/, mask/, svg/ and 1x/2x/3x PNGs
+├── tools/                      # icon builder, screenshot capture, self-check
+└── docs/                       # screenshots and icon sheets
+```
+
+## Writing a game-specific backend
+
+`core/network/base.py` defines the contract (`activate`, `deactivate`, `set_mode`, `set_keepalive_bytes`). `ProcessUdpNetworkModule` implements the full loop and exposes two hooks:
+
+```python
+from core.network.process_module import ProcessUdpNetworkModule
+
+
+class MyGameModule(ProcessUdpNetworkModule):
+    name = "mygame"
+
+    def _should_hold(self, packet) -> bool:
+        # Narrow the hold to specific remote ports if needed.
+        return super()._should_hold(packet)
+
+    def _on_keepalive(self, packet, handle) -> None:
+        # Craft and send a heartbeat reply for this protocol.
+        return None
+```
+
+Register it in `core/network/__init__.py` and set `"network_module"` accordingly.
 
 ## Sounds and formats
 
-The defaults are `C:\Windows\Media\Windows Notify System Generic.wav` for activation and `C:\Windows\Media\Windows Ding.wav` for deactivation. WAV, MP3, OGG and FLAC are decoded by SDL_mixer directly. M4A and other containers that SDL_mixer cannot read are converted through `ffmpeg` when it is available on `PATH` (the result is cached in the system temp folder); without ffmpeg the request degrades to the Windows system sound.
+Defaults are `C:\Windows\Media\Windows Notify System Generic.wav` for activation and `C:\Windows\Media\Windows Ding.wav` for deactivation. WAV, MP3, OGG and FLAC decode directly through SDL_mixer; other containers are transcoded with `ffmpeg` when available, otherwise the Windows default sound is played.
 
 ## Localisation
 
-Strings live in `locales/en.json` and `locales/ru.json` as nested objects. To add a language, copy `en.json`, translate the values, and drop the file into `locales/` - the switcher and `config.json` validation pick it up automatically. `tools/selfcheck.py` verifies that both catalogs contain the same keys and the same format placeholders.
+Strings live in `locales/en.json` and `locales/ru.json`. Copy `en.json`, translate the values, and add the file to `locales/`; the switcher and `config.json` validation pick it up automatically. `tools/selfcheck.py` verifies key and placeholder parity between catalogs.
 
 ## Development checks
 
 ```powershell
-python tools/selfcheck.py          # settings, config, patterns, hotkeys, controller, locales
-python tools/selfcheck.py --ui     # the above plus a live window and dialog smoke test
-python tools/build_icons.py --sheet  # regenerate icons and docs/icons_dark.png, docs/icons_light.png
+python tools/selfcheck.py                 # settings, config, patterns, hotkeys, UDP table, module logic
+python tools/selfcheck.py --ui            # the above plus a live window, mini mode and dialogs
+python tools/capture_screenshots.py       # refresh docs/screenshot-*.png
+python tools/build_icons.py --sheet       # regenerate icons and contact sheets
 ```
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `cannot open WinDivert handle` | The process is not elevated. Run GhostWire as administrator. |
-| Hotkeys do nothing in game | The game runs elevated; start GhostWire as administrator too. |
-| Shortcut fires while typing in another app | Disable the hotkey switch, or record a combination you do not type. |
-| No sound when starting or stopping | The path is missing or the format is unsupported; use the preview button to test, and install `ffmpeg` for M4A. |
-| Window is behind the game | Enable "Always on top". |
+| `cannot open WinDivert: ...` | Not elevated. Restart as administrator. |
+| Hotkeys do nothing in game | The game runs elevated; start GhostWire elevated too. |
+| No sockets for the process | Join a match first; the UDP socket appears only in game. |
+| Antivirus complains | PyInstaller executables and pynput hooks are frequently flagged; add an exclusion. |
+| No sound | Check the path with the preview button; install `ffmpeg` for M4A. |
 | Settings reset after an update | `config.json` was not next to the new executable; copy it over. |
 
 ## Scope
 
-GhostWire modifies traffic only through the backend you enable. The default module is a simulation. The WinDivert backend requires administrator rights, may be flagged by anti-cheat software, and should only be used where the rules of the game and the service allow it.
+GhostWire changes traffic only through the backend you enable and only for the configured process. WinDivert requires administrator rights, may be flagged by anti-cheat software, and should only be used where the rules of the game and the service allow it.
 
 ---
 
 # GhostWire (Русский)
 
-GhostWire - настольное приложение для Windows, которое удерживает игровой трафик по команде и затем отпускает его. Внутри два режима удержания, обход фильтра по байтовым шаблонам Keep-Alive, таймер авто-выключения, глобальные хоткеи (клавиатура и мышь), отдельные звуки запуска и остановки, мгновенное переключение языков English/Русский и тёмная или светлая тема на CustomTkinter.
+Компактная панель поверх игры для удержания трафика по команде. GhostWire находит целевой процесс, собирает его UDP-сокеты и фильтрует только их через WinDivert, поэтому режимы действуют на игру и ни на что больше.
 
-Сетевой слой изолирован: интерфейс общается только с `NetworkModule`, поэтому под конкретную игру можно подключить собственный бэкенд, не трогая UI.
+Окно занимает 460x520 и сворачивается в полосу 460x78, пока вы играете.
 
 ## Скриншоты
 
-| Управление, тёмная тема | Управление, светлая тема |
+| Панель управления | Мини-режим поверх игры |
 | --- | --- |
-| ![Управление, тёмная](docs/screenshot-control-dark.png) | ![Управление, светлая](docs/screenshot-control-light.png) |
+| ![Панель управления](docs/screenshot-control-dark.png) | ![Мини-режим](docs/screenshot-mini.png) |
 
-| Настройки | Запись хоткея |
+| Светлая тема | Настройки |
 | --- | --- |
-| ![Настройки](docs/screenshot-settings-dark.png) | ![Запись хоткея](docs/screenshot-dialog-hotkey.png) |
+| ![Светлая тема](docs/screenshot-control-light.png) | ![Настройки](docs/screenshot-settings-dark.png) |
 
-Русский интерфейс и редактор Keep-Alive:
-
-| Управление, русский | Байты Keep-Alive |
+| Русский интерфейс | Запись хоткея |
 | --- | --- |
-| ![Управление, русский](docs/screenshot-control-dark-ru.png) | ![Диалог Keep-Alive](docs/screenshot-dialog-keepalive.png) |
+| ![Русский интерфейс](docs/screenshot-control-dark-ru.png) | ![Запись хоткея](docs/screenshot-dialog-hotkey.png) |
 
 ## Возможности
 
-- **Два режима.** `Freeze` удерживает входящие обновления, `Teleport` - исходящие данные. Переключатель находится на главном экране.
-- **Keep-Alive.** Список hex-шаблонов, которые всегда проходят мимо фильтра, чтобы игра не разорвала сессию через 10-15 секунд.
-- **Авто-выключение.** Обратный отсчёт в секундах: по истечении программа сама деактивируется, а на экране видно оставшееся время.
-- **Глобальные хоткеи.** Запись любой комбинации, включая кнопки мыши (левая, правая, средняя, боковые). Повторное нажатие останавливает сессию досрочно.
-- **Строгий режим (включён по умолчанию).** Хоткей срабатывает только после отпускания всех остальных клавиш. Без него можно зажать `W` и нажать комбинацию в движении.
-- **Поверх всех окон.** Окно остаётся над игрой.
-- **Звуки.** Отдельные переключатели, выбор файла, прослушивание и сброс к стандартному звуку Windows для запуска и остановки.
-- **Мгновенная локализация.** English и Русский, переключение без перезапуска. Все строки лежат в `locales/en.json` и `locales/ru.json`.
-- **Собственные иконки.** 30 векторных иконок в PNG 1x/2x/3x для тёмной и светлой темы плюс редактируемые SVG. Эмодзи в интерфейсе нет.
-- **Сохранение настроек.** Всё хранится в `config.json` рядом с исполняемым файлом и проверяется при загрузке.
+- **Удержание только для процесса.** Фильтр строится из UDP-портов целевого процесса; другие приложения не затрагиваются.
+- **Freeze и Teleport.** Удержание входящего и исходящего потока, выбор на панели.
+- **Keep-Alive.** Hex-шаблоны, которые всегда проходят мимо фильтра, чтобы игра не теряла heartbeat.
+- **Авто-выключение.** Отсчёт в секундах с живым таймером.
+- **Глобальные хоткеи.** Комбинации клавиш и кнопки мыши, строгий режим включён по умолчанию.
+- **Поверх всех окон.** Панель держится над игрой; мини-режим сокращает её до одной полосы.
+- **Звуки.** Отдельные звуки запуска и остановки, выбор файла, прослушивание, сброс.
+- **English и Русский** с мгновенным переключением без перезапуска.
+- **Собственный набор иконок** (33 векторные иконки, светлый и тёмный варианты, 1x/2x/3x) и тёмная или светлая тема на CustomTkinter.
+
+## Как это работает
+
+1. При активации GhostWire находит PID по имени процесса (`psutil`).
+2. Читает системную таблицу UDP-эндпоинтов (`GetExtendedUdpTable`) и собирает локальные порты этих PID.
+3. Открывает WinDivert с фильтром строго по этим портам:
+
+   ```text
+   udp and ((udp.SrcPort == 53640 or udp.DstPort == 53640) or ...)
+   ```
+
+4. Поток обработки пакетов возвращает всё, кроме удерживаемого направления:
+   - `Freeze` отбрасывает входящие: клиент перестаёт получать обновления сервера, соперники замирают у вас на экране, а ваш ввод продолжает доходить до сервера.
+   - `Teleport` отбрасывает исходящие: сервер перестаёт получать ввод, для других вы замираете, но их движение вы видите.
+5. Поток-монитор раз в две секунды обновляет список портов и переоткрывает handle, если игра открыла новые сокеты.
+6. Пакеты с байтами Keep-Alive всегда проходят мимо удержания.
+
+Фильтр никогда не покрывает весь компьютер, поэтому посторонний UDP-трафик не затрагивается. Целевой процесс по умолчанию - `RobloxPlayerBeta.exe`.
 
 ## Требования
 
 - Windows 10 или Windows 11
-- Python 3.10 или новее (разработка и проверка на 3.15)
-- Права администратора для бэкенда WinDivert (для модуля-симуляции не нужны)
+- Python 3.10 или новее (разработка на 3.15)
+- Права администратора для реального удержания трафика (WinDivert ставит драйвер ядра)
+- Опционально: `ffmpeg` в `PATH` для звуков `.m4a`
 
 ## Быстрый старт
 
@@ -307,11 +314,88 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Приложение стартует с безопасным модулем `null`: интерфейс, хоткеи, звуки, таймер и учёт Keep-Alive работают, но пакеты не изменяются. Для реального удержания переключите бэкенд в `config.json`:
+Далее:
 
-```json
-"network_module": "pydivert"
+1. Если нижняя строка показывает **Нужны права администратора**, нажмите **От админа** и подтвердите UAC.
+2. Запустите игру и зайдите в матч.
+3. Дождитесь строки **RobloxPlayerBeta.exe · N сокетов**.
+4. Нажмите **Запустить** или хоткей. Статус сменится на АКТИВНО, а при включённом авто-выключении появится таймер.
+
+## Если кажется, что ничего не происходит
+
+| Что показывает панель | Значение | Что делать |
+| --- | --- | --- |
+| Симуляция — трафик не изменяется | Бэкенд стоит на симуляции | Настройки > Трафик > Бэкенд > Процесс |
+| Нужны права администратора | WinDivert не стартует без повышения прав | Нажмите «От админа» или запустите exe от администратора |
+| Не запущен: RobloxPlayerBeta.exe | Имя образа не совпадает с запущенным процессом | Настройки > Трафик > Целевой процесс |
+| Ожидание UDP-трафика | У процесса ещё нет UDP-сокетов | Зайдите в матч и нажмите «Запустить» снова |
+| Сессия активна, эффекта нет | Слишком короткое удержание или игра быстро переподключается | Держите 3-10 секунд и смотрите на соперников |
+
+Оба режима становятся заметны через несколько секунд удержания; после отпускания игра может сразу синхронизироваться.
+
+## Режимы
+
+| Режим | Что отбрасывается | Что видите вы | Что видят другие |
+| --- | --- | --- | --- |
+| Freeze | Входящие | Соперники останавливаются | Вы двигаетесь как обычно |
+| Teleport | Исходящие | Соперники продолжают двигаться | Вы выглядите застывшим |
+
+Режим выбирается до запуска сессии. Переключение во время активной сессии поддерживается и применяется сразу.
+
+## Keep-Alive
+
+Шаблоны - hex-байты в любом из видов:
+
+```text
+0x1F 0x2B A0
+1F 2B A0
+0x1F2BA0
 ```
+
+Редактор открывается иконкой кода в плитке Keep-Alive. Чтобы найти нужные байты, снимите трафик игры в Wireshark и посмотрите небольшой UDP-пакет, который клиент отправляет раз в одну-две секунды: совпадение ищется как подстрока в payload.
+
+## Хоткеи
+
+- По умолчанию: `Ctrl+Shift+G`, строгий режим включён.
+- Рекордер принимает модификаторы плюс клавишу или кнопку мыши: `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_x1`, `mouse_x2`.
+- Клавиши определяются по виртуальным кодам Windows, поэтому комбинация работает при любой раскладке.
+- Строгий режим требует точного совпадения набора: при зажатом `W` комбинация игнорируется до отпускания. Свободный режим срабатывает, как только комбинация входит в набор зажатого.
+- Одно нажатие даёт одно переключение; движок взводится заново только после отпускания комбинации.
+- Если игра запущена с повышенными правами, GhostWire тоже должен быть запущен от администратора, иначе Windows не передаёт ему глобальный ввод.
+
+## Компактная панель и мини-режим
+
+- Панель открывается размером 460x520 и запоминает высоту и позицию в `config.json`.
+- Шеврон в шапке сворачивает её в полосу 460x78 со статусом, режимом, таймером и кнопкой запуска.
+- Кнопка разворота возвращает прежнюю геометрию.
+- «Поверх всех окон» включено по умолчанию, поэтому полоса остаётся над игрой.
+
+## Конфигурация
+
+`config.json` рядом с исполняемым файлом (или в корне проекта при запуске из исходников):
+
+| Ключ | Тип | Назначение |
+| --- | --- | --- |
+| `language` | `"en"` / `"ru"` | Язык интерфейса |
+| `theme` | `"dark"` / `"light"` | Тема |
+| `mode` | `"freeze"` / `"teleport"` | Последний режим |
+| `network_module` | `"process"` / `"null"` | Реальный бэкенд или симуляция |
+| `network_process` | строка | Имя целевого процесса; можно несколько через запятую |
+| `keepalive_enabled` | bool | Переключатель Keep-Alive |
+| `keepalive_bytes` | список строк | Hex-шаблоны |
+| `auto_shutdown_enabled` | bool | Авто-выключение |
+| `auto_shutdown_seconds` | 1-3600 | Длительность отсчёта |
+| `hotkey_enabled` | bool | Глобальный хоткей |
+| `hotkey` | строка | Каноническая комбинация, например `ctrl+shift+g` |
+| `strict_hotkey` | bool | Строгий режим |
+| `always_on_top` | bool | Панель поверх остальных окон |
+| `sound_activation_enabled` | bool | Звук при запуске |
+| `sound_activation_path` | строка | Файл звука запуска |
+| `sound_deactivation_enabled` | bool | Звук при остановке |
+| `sound_deactivation_path` | строка | Файл звука остановки |
+| `window_geometry` | строка | Последняя позиция и размер панели |
+
+Повреждённый файл переименовывается в `config.json.broken`, вместо того чтобы ронять приложение.
 
 ## Сборка .exe
 
@@ -320,13 +404,13 @@ python -m pip install pyinstaller
 python -m PyInstaller --noconfirm --clean GhostWire.spec
 ```
 
-или через вспомогательный скрипт:
+или:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
 ```
 
-Результат - `dist\GhostWire.exe`: один файл со встроенными иконками и локалями. При первом запуске рядом создаётся `config.json`. Для WinDivert запускайте от имени администратора.
+Результат - `dist\GhostWire.exe` со встроенными иконками и локалями. Драйвер WinDivert включается через `pydivert`; для реального управления трафиком запускайте exe от администратора.
 
 ## Структура проекта
 
@@ -336,137 +420,74 @@ GhostWire/
 ├── config/                     # типизированные настройки и атомарный JSON
 ├── core/
 │   ├── controller.py           # состояние сессии, таймер, звуки
+│   ├── platform.py             # проверка прав и перезапуск с UAC
 │   ├── models.py               # Mode / Status
-│   └── network/                # интерфейс модуля и реализации
-├── hotkeys/                    # модель, виртуальные коды, движок, рекордер
-├── audio/player.py             # pygame mixer, ffmpeg и winsound как резерв
+│   └── network/
+│       ├── base.py             # интерфейс NetworkModule
+│       ├── process_module.py   # удержание UDP процесса через WinDivert
+│       ├── udp_table.py        # обёртка GetExtendedUdpTable
+│       ├── null_module.py      # симуляция
+│       ├── patterns.py         # разбор hex-шаблонов
+│       └── __init__.py         # фабрика бэкендов
+├── hotkeys/                    # модель, VK-карта, движок, рекордер
+├── audio/player.py             # pygame mixer с резервными вариантами
 ├── locales/                    # en.json, ru.json, переводчик
-├── ui/                         # оболочка, тема, иконки, виджеты, экраны, диалоги
-├── assets/                     # app.ico и icons/{dark,light,mask,svg}
-├── tools/                      # build_icons.py и selfcheck.py
-└── docs/                       # скриншоты и контактные листы иконок
+├── ui/                         # компактная оболочка, тема, иконки, экраны
+├── assets/icons/               # dark/, light/, mask/, svg/ и PNG 1x/2x/3x
+├── tools/                      # сборка иконок, скриншоты, self-check
+└── docs/                       # скриншоты и контактные листы
 ```
 
-## Подключение модуля под конкретную игру
+## Свой бэкенд под игру
 
-Контракт находится в `core/network/base.py`:
-
-```python
-class NetworkModule(ABC):
-    def activate(self, mode: Mode) -> None: ...
-    def deactivate(self) -> None: ...
-    def set_mode(self, mode: Mode) -> None: ...
-    def set_keepalive_bytes(self, patterns: Sequence[str]) -> None: ...
-    @property
-    def is_active(self) -> bool: ...
-```
-
-Готовая реализация `PyDivertNetworkModule` уже содержит цикл обработки пакетов, работу с keep-alive и учёт режима. Переопределяются два хука:
+Контракт описан в `core/network/base.py` (`activate`, `deactivate`, `set_mode`, `set_keepalive_bytes`). `ProcessUdpNetworkModule` уже реализует цикл и предоставляет два хука:
 
 ```python
-from core.network.pydivert_module import PyDivertNetworkModule
+from core.network.process_module import ProcessUdpNetworkModule
 
 
-class MyGameModule(PyDivertNetworkModule):
+class MyGameModule(ProcessUdpNetworkModule):
     name = "mygame"
-    description = "Модуль моей игры"
 
     def _should_hold(self, packet) -> bool:
-        if packet.dst_port != 27015 and packet.src_port != 27015:
-            return False
+        # При необходимости сузьте удержание до конкретных удалённых портов.
         return super()._should_hold(packet)
 
     def _on_keepalive(self, packet, handle) -> None:
-        # Здесь собирается ответ на эхо-запрос и отправляется через handle.send(...)
+        # Здесь можно собрать и отправить ответ на heartbeat.
         return None
 ```
 
-Модуль регистрируется в `core/network/__init__.py` и выбирается в `config.json`:
-
-```json
-"network_module": "mygame"
-```
-
-Особенности встроенного цикла:
-
-- `Freeze` отбрасывает входящие пакеты, `Teleport` - исходящие.
-- Пакеты, содержащие любой шаблон Keep-Alive, всегда проходят дальше.
-- Ошибки воркера не всплывают в UI: они попадают в `last_error` и в поток событий контроллера.
-- WinDivert ставит драйвер ядра, поэтому `activate()` требует прав администратора.
-
-## Байты Keep-Alive
-
-Шаблоны принимаются в любом из видов:
-
-```text
-0x1F 0x2B A0
-1F 2B A0
-0x1F2BA0
-```
-
-Диалог принимает по шаблону на строку и проверяет их перед сохранением. Чтобы найти нужные байты, снимите трафик игры в Wireshark: сервер и клиент обмениваются небольшим UDP-пакетом раз в одну-две секунды, из его payload и берутся опознавательные байты.
-
-## Хоткеи
-
-- По умолчанию: `Ctrl+Shift+G`, строгий режим включён.
-- Запись принимает модификаторы плюс клавишу или кнопку мыши: `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_x1`, `mouse_x2`.
-- Клавиши определяются по виртуальным кодам Windows, поэтому комбинация работает при любой раскладке.
-- Строгий режим требует точного совпадения нажатого набора: при зажатом `W` комбинация игнорируется до отпускания. Свободный режим срабатывает, как только комбинация входит в набор зажатого.
-- Движок срабатывает один раз за нажатие и взводится заново только после отпускания комбинации, поэтому автоповтор не переключает сессию.
-
-Если хоткей не срабатывает при активной игре, скорее всего игра запущена от администратора. Запустите GhostWire тоже от администратора: Windows не передаёт глобальный ввод из обычного процесса в привилегированное окно.
-
-## Параметры config.json
-
-| Ключ | Тип | Назначение |
-| --- | --- | --- |
-| `language` | `"en"` / `"ru"` | Язык интерфейса |
-| `theme` | `"dark"` / `"light"` | Тема |
-| `mode` | `"freeze"` / `"teleport"` | Последний режим |
-| `keepalive_enabled` | bool | Переключатель Keep-Alive |
-| `keepalive_bytes` | список строк | Hex-шаблоны |
-| `auto_shutdown_enabled` | bool | Авто-выключение |
-| `auto_shutdown_seconds` | 1-3600 | Длительность отсчёта |
-| `hotkey_enabled` | bool | Глобальный хоткей |
-| `hotkey` | строка | Каноническая комбинация, например `ctrl+shift+g` |
-| `strict_hotkey` | bool | Строгий режим |
-| `always_on_top` | bool | Окно поверх остальных |
-| `sound_activation_enabled` | bool | Звук при запуске |
-| `sound_activation_path` | строка | Файл звука запуска |
-| `sound_deactivation_enabled` | bool | Звук при остановке |
-| `sound_deactivation_path` | строка | Файл звука остановки |
-| `network_module` | `"null"` / `"pydivert"` | Сетевой бэкенд |
-| `window_geometry` | строка | Позиция и размер окна |
-
-Некорректные значения заменяются значениями по умолчанию, а повреждённый файл переименовывается в `config.json.broken`, вместо того чтобы ронять приложение.
+Модуль регистрируется в `core/network/__init__.py` и выбирается ключом `"network_module"`.
 
 ## Звуки и форматы
 
-По умолчанию используются `C:\Windows\Media\Windows Notify System Generic.wav` для запуска и `C:\Windows\Media\Windows Ding.wav` для остановки. WAV, MP3, OGG и FLAC декодируются SDL_mixer напрямую. M4A и другие контейнеры, которые SDL_mixer не читает, конвертируются через `ffmpeg`, если он есть в `PATH` (результат кэшируется в системном temp); без ffmpeg проигрывается системный звук Windows.
+По умолчанию используются `C:\Windows\Media\Windows Notify System Generic.wav` для запуска и `C:\Windows\Media\Windows Ding.wav` для остановки. WAV, MP3, OGG и FLAC декодируются напрямую через SDL_mixer; остальные контейнеры конвертируются через `ffmpeg`, если он доступен, иначе играет стандартный звук Windows.
 
 ## Локализация
 
-Строки лежат в `locales/en.json` и `locales/ru.json` в виде вложенных объектов. Чтобы добавить язык, скопируйте `en.json`, переведите значения и положите файл в `locales/` - переключатель и проверка `config.json` подхватят его автоматически. `tools/selfcheck.py` проверяет совпадение ключей и плейсхолдеров в обоих каталогах.
+Строки лежат в `locales/en.json` и `locales/ru.json`. Скопируйте `en.json`, переведите значения и положите файл в `locales/`; переключатель и проверка `config.json` подхватят его автоматически. `tools/selfcheck.py` проверяет совпадение ключей и плейсхолдеров.
 
-## Проверка при разработке
+## Проверки при разработке
 
 ```powershell
-python tools/selfcheck.py            # настройки, конфиг, шаблоны, хоткеи, контроллер, локали
-python tools/selfcheck.py --ui       # то же плюс живое окно и диалоги
-python tools/build_icons.py --sheet  # пересобрать иконки и docs/icons_dark.png, docs/icons_light.png
+python tools/selfcheck.py                 # настройки, конфиг, шаблоны, хоткеи, UDP-таблица, логика модуля
+python tools/selfcheck.py --ui            # то же плюс живое окно, мини-режим и диалоги
+python tools/capture_screenshots.py       # обновить docs/screenshot-*.png
+python tools/build_icons.py --sheet       # пересобрать иконки и контактные листы
 ```
 
 ## Возможные проблемы
 
 | Симптом | Причина и решение |
 | --- | --- |
-| `cannot open WinDivert handle` | Нет прав администратора. Запустите GhostWire от администратора. |
+| `cannot open WinDivert: ...` | Нет прав администратора. Перезапустите от администратора. |
 | Хоткеи не работают в игре | Игра запущена от администратора; запустите GhostWire так же. |
-| Хоткей срабатывает при вводе текста в другом приложении | Отключите переключатель хоткея или выберите комбинацию, которую не набираете. |
-| Нет звука при запуске или остановке | Путь к файлу неверен или формат не поддержан; проверьте кнопкой прослушивания и установите `ffmpeg` для M4A. |
-| Окно уходит под игру | Включите «Поверх всех окон». |
-| Настройки сбросились после обновления | `config.json` не лежал рядом с новым .exe; скопируйте его. |
+| У процесса нет сокетов | Сначала зайдите в матч: UDP-сокет появляется только в игре. |
+| Антивирус ругается | Сборки PyInstaller и хуки pynput часто попадают под эвристику; добавьте исключение. |
+| Нет звука | Проверьте путь кнопкой прослушивания; для M4A установите `ffmpeg`. |
+| Настройки сбросились после обновления | `config.json` не лежал рядом с новым exe; скопируйте его. |
 
 ## Область применения
 
-GhostWire изменяет трафик только через включённый вами бэкенд. Стандартный модуль - симуляция. Бэкенд WinDivert требует прав администратора, может определяться античит-системами и должен использоваться только там, где это разрешено правилами игры и сервиса.
+GhostWire изменяет трафик только через включённый бэкенд и только для настроенного процесса. WinDivert требует прав администратора, может определяться античит-системами и должен использоваться только там, где это разрешено правилами игры и сервиса.

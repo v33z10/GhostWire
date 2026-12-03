@@ -140,7 +140,8 @@
     "filetypes": "Audio",
     "not_found": "Sound file not found: {path}",
     "failed": "Cannot play this file: {path}",
-    "unsupported": "Format not supported by the mixer"
+    "unsupported": "Format not supported by the mixer",
+    "tile": "Sounds"
   },
   "settings": {
     "title": "Settings",
@@ -159,8 +160,19 @@
     "network_status": "Status",
     "about": "About",
     "about_body": "GhostWire is a modular traffic-control workspace. The UI, hotkeys, audio and configuration are complete; the packet layer ships as a replaceable module.",
-    "saved": "Settings saved",
-    "interface_sound": "UI sounds"
+    "saved": "Saved",
+    "interface_sound": "UI sounds",
+    "traffic": "Traffic",
+    "backend": "Backend",
+    "backend_process": "Process",
+    "backend_simulation": "Simulation",
+    "process": "Target process",
+    "process_hint": "RobloxPlayerBeta.exe",
+    "process_required": "Process name cannot be empty",
+    "elevate": "Restart as administrator",
+    "traffic_note": "WinDivert filters only the target process' UDP sockets; other traffic is untouched. Both modes need administrator rights.",
+    "admin_yes": "Elevated",
+    "admin_no": "No administrator rights"
   },
   "lang": {
     "en": "English",
@@ -201,9 +213,33 @@
     "network": "Network module failed: {error}",
     "hotkey": "Hotkey listener failed: {error}",
     "config": "Configuration could not be saved: {error}",
-    "unexpected": "Unexpected error: {error}"
+    "unexpected": "Unexpected error: {error}",
+    "elevation": "Elevation failed or was cancelled",
+    "code": {
+      "admin": "Traffic control needs administrator rights. Restart GhostWire as administrator.",
+      "process": "The target process is not running. Start the game, then try again.",
+      "endpoints": "No UDP sockets yet. Join a match, then try again.",
+      "dependency": "pydivert is not installed. Run: pip install pydivert",
+      "driver": "WinDivert could not start. Run GhostWire as administrator.",
+      "platform": "This backend requires Windows.",
+      "generic": "{error}"
+    }
   },
   "tooltip": {
     "info": "More info"
+  },
+  "header": {
+    "mini": "Compact mode",
+    "expand": "Expand",
+    "settings": "Settings",
+    "back": "Back"
+  },
+  "network": {
+    "simulation": "Simulation — traffic is not modified",
+    "admin_required": "Administrator rights required",
+    "process_missing": "Not running: {process}",
+    "waiting_match": "Waiting for UDP traffic",
+    "ready": "{process} · {count} sockets",
+    "elevate": "Elevate"
   }
 }

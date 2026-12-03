@@ -32,6 +32,10 @@ def app_dir() -> Path:
 
 
 def config_path() -> Path:
+    """Config location; ``GHOSTWIRE_CONFIG`` overrides it (used by tests)."""
+    override = os.environ.get("GHOSTWIRE_CONFIG")
+    if override:
+        return Path(override)
     return app_dir() / CONFIG_FILENAME
 
 

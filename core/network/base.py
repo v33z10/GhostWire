@@ -13,7 +13,16 @@ from core.models import Mode
 
 
 class NetworkError(RuntimeError):
-    """Raised when a backend cannot start, stop or reconfigure."""
+    """Raised when a backend cannot start, stop or reconfigure.
+
+    ``code`` lets the UI show an actionable, localised message instead of a raw
+    driver string: ``admin``, ``process``, ``endpoints``, ``dependency``,
+    ``driver`` or ``generic``.
+    """
+
+    def __init__(self, message: str, code: str = "generic") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class NetworkModule(ABC):

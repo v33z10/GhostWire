@@ -77,6 +77,13 @@ class Controller:
         except NetworkError as exc:
             LOG.warning("mode switch failed: %s", exc)
 
+    def replace_network(self, network: NetworkModule) -> None:
+        """Swap the backend (for example after changing the target process)."""
+        if self.is_active:
+            self.stop("module_change")
+        self._network = network
+        self._push_keepalive()
+
     def set_keepalive_bytes(self, patterns: list[str]) -> None:
         self._settings.keepalive_bytes = list(patterns)
         self._push_keepalive()
@@ -99,11 +106,13 @@ class Controller:
             self._network.activate(self._mode)
         except NetworkError as exc:
             LOG.error("activation failed: %s", exc)
-            self._emit(("error", {"error": str(exc), "kind": "network"}))
+            self._emit(
+                ("error", {"error": str(exc), "kind": "network", "code": exc.code})
+            )
             return False
         except Exception as exc:  # noqa: BLE001 - a backend must never crash the UI
             LOG.exception("unexpected activation failure")
-            self._emit(("error", {"error": str(exc), "kind": "network"}))
+            self._emit(("error", {"error": str(exc), "kind": "network", "code": "generic"}))
             return False
 
         self._status = Status.ACTIVE
@@ -119,10 +128,12 @@ class Controller:
             self._network.deactivate()
         except NetworkError as exc:
             LOG.error("deactivation failed: %s", exc)
-            self._emit(("error", {"error": str(exc), "kind": "network"}))
+            self._emit(
+                ("error", {"error": str(exc), "kind": "network", "code": exc.code})
+            )
         except Exception as exc:  # noqa: BLE001
             LOG.exception("unexpected deactivation failure")
-            self._emit(("error", {"error": str(exc), "kind": "network"}))
+            self._emit(("error", {"error": str(exc), "kind": "network", "code": "generic"}))
 
         self._status = Status.IDLE
         self._deadline = None

@@ -344,6 +344,36 @@ def _chevron_down() -> list[Shape]:
     return [poly([(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)], width=1.8)]
 
 
+def _chevron_up() -> list[Shape]:
+    return [poly([(7.0, 14.0), (12.0, 9.0), (17.0, 14.0)], width=1.8)]
+
+
+def _chevron_left() -> list[Shape]:
+    return [poly([(14.5, 6.5), (9.0, 12.0), (14.5, 17.5)], width=1.8)]
+
+
+def _shield() -> list[Shape]:
+    return [
+        poly(
+            [
+                (12.0, 3.4),
+                (19.2, 6.2),
+                (19.2, 11.6),
+                (17.7, 15.1),
+                (15.2, 17.7),
+                (12.0, 19.6),
+                (8.8, 17.7),
+                (6.3, 15.1),
+                (4.8, 11.6),
+                (4.8, 6.2),
+            ],
+            closed=True,
+            width=1.5,
+        ),
+        poly([(8.8, 11.8), (11.1, 14.2), (15.4, 9.4)], width=1.7),
+    ]
+
+
 def _check() -> list[Shape]:
     return [poly([(5.6, 12.4), (10.0, 16.8), (18.6, 7.2)], width=2.0)]
 
@@ -462,6 +492,8 @@ def _logo() -> list[Shape]:
 ICONS: dict[str, Callable[[], list[Shape]]] = {
     "check": _check,
     "chevron-down": _chevron_down,
+    "chevron-left": _chevron_left,
+    "chevron-up": _chevron_up,
     "close": _close,
     "code": _code,
     "contrast": _contrast,
@@ -481,6 +513,7 @@ ICONS: dict[str, Callable[[], list[Shape]]] = {
     "preview": _preview,
     "pulse": _pulse,
     "reset": _reset,
+    "shield": _shield,
     "sliders": _sliders,
     "stop": _stop,
     "sun": _sun,

@@ -174,7 +174,8 @@
     "admin_yes": "Elevated",
     "admin_no": "No administrator rights",
     "language_hint": "Interface language",
-    "detect": "Detect"
+    "detect": "Detect",
+    "updates": "Updates"
   },
   "lang": {
     "en": "English",
@@ -253,5 +254,23 @@
     "elevate": "Restart as administrator",
     "continue": "Continue",
     "cancelled": "Continuing without administrator rights; Start will not hold traffic."
+  },
+  "update": {
+    "title": "Updates",
+    "installed": "Installed version {version}",
+    "auto": "Download updates automatically",
+    "check": "Check for updates",
+    "checking": "Checking for updates...",
+    "idle": "Updates are checked on launch",
+    "latest": "Up to date ({version})",
+    "available": "Version {version} is available",
+    "downloading": "Downloading {version}... {percent}%",
+    "ready": "Version {version} is ready to install",
+    "restart": "Restart and update",
+    "download": "Download and install",
+    "error": "Update check failed: {error}",
+    "source_only": "Auto-update works in the installed build",
+    "helper_missing": "Updater component is missing. Reinstall GhostWire.",
+    "portable": "Auto-update needs the installed build. Run GhostWire-Setup to enable it."
   }
 }

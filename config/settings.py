@@ -69,6 +69,7 @@ class Settings:
     strict_hotkey: bool = True
 
     always_on_top: bool = True
+    auto_update: bool = True
 
     sound_activation_enabled: bool = True
     sound_activation_path: str = field(default_factory=default_activation_sound)
@@ -107,6 +108,7 @@ class Settings:
             hotkey=_as_text(data.get("hotkey"), defaults.hotkey, 128),
             strict_hotkey=_as_bool(data.get("strict_hotkey"), defaults.strict_hotkey),
             always_on_top=_as_bool(data.get("always_on_top"), defaults.always_on_top),
+            auto_update=_as_bool(data.get("auto_update"), defaults.auto_update),
             sound_activation_enabled=_as_bool(
                 data.get("sound_activation_enabled"), defaults.sound_activation_enabled
             ),

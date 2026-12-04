@@ -144,6 +144,7 @@ def test_settings() -> None:
     check("process backend default", settings.network_module == "process")
     check("target process default", "RobloxPlayerBeta" in settings.network_process)
     check("keep-alive default size", settings.keepalive_size == 180)
+    check("auto-update default on", settings.auto_update is True)
     check("sounds resolved", settings.sound_activation_path != "")
 
     broken = Settings.from_dict(
@@ -205,6 +206,24 @@ def test_paths() -> None:
                 os.environ.pop("APPDATA", None)
             if override is not None:
                 os.environ["GHOSTWIRE_CONFIG"] = override
+
+
+def test_updates() -> None:
+    print("updates")
+    from core import updates
+
+    check("version parse", updates.parse_version("v1.4.0") == (1, 4, 0))
+    check("newer version", updates.is_newer("v1.4.0", "1.3.3"))
+    check("same version not newer", not updates.is_newer("1.4.0", "v1.4.0"))
+    check("older version not newer", not updates.is_newer("1.3.9", "1.4.0"))
+    assets = [
+        {"name": "GhostWire-Setup-1.4.0.exe", "browser_download_url": "setup"},
+        {"name": "GhostWireHelper.exe", "browser_download_url": "helper"},
+        {"name": "GhostWire-1.4.0.exe", "browser_download_url": "app"},
+    ]
+    chosen = updates.select_asset(assets, "1.4.0")
+    check("portable asset selected", chosen and chosen["browser_download_url"] == "app")
+    check("setup asset ignored", updates.select_asset(assets[:1], "1.4.0") is None)
 
 
 def test_config() -> None:
@@ -739,6 +758,22 @@ def test_ui() -> None:
             app.show_view("control")
             pump()
 
+            import ui.app as app_module
+
+            manifest_path = Path(tmp) / "install.json"
+            manifest_path.write_text('{"always_admin": false}', encoding="utf-8")
+            original_manifest = app_module.install_manifest
+            app_module.install_manifest = lambda: manifest_path
+            no_elevate: list[bool] = []
+            original_elevate = app.request_elevation
+            app.request_elevation = lambda quiet=False: no_elevate.append(quiet)
+            try:
+                app._auto_request_admin()
+                check("manifest can disable auto elevation", no_elevate == [])
+            finally:
+                app.request_elevation = original_elevate
+                app_module.install_manifest = original_manifest
+
             os.environ.pop("GHOSTWIRE_NO_ELEVATE", None)
             called: list[bool] = []
             original_request = app.request_elevation
@@ -796,6 +831,7 @@ def main() -> int:
 
     test_settings()
     test_paths()
+    test_updates()
     test_config()
     test_hotkeys()
     test_i18n()

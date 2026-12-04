@@ -59,6 +59,13 @@ def log_dir() -> Path:
     return state_dir() / "logs"
 
 
+def install_manifest() -> Path:
+    """``install.json`` written by the setup next to the installed exe."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "install.json"
+    return app_dir() / "install.json"
+
+
 def default_activation_sound() -> str:
     for name in _ACTIVATION_CANDIDATES:
         candidate = _WINDOWS_MEDIA / name

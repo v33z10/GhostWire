@@ -61,6 +61,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self._build_traffic()
         self._build_hotkeys()
         self._build_sounds()
+        self._build_updates()
         self._build_about()
         self.refresh()
 
@@ -369,6 +370,99 @@ class SettingsView(ctk.CTkScrollableFrame):
         if path:
             self.app.set_sound_path(kind, path)
 
+    # --------------------------------------------------------------- updates
+    def _build_updates(self) -> None:
+        ui = self.ui
+        card = self._card()
+        body = card.content
+        body.grid_columnconfigure(0, weight=1)
+        heading, title, _ = section_title(body, ui, "reset", "settings.updates")
+        heading.grid(row=0, column=0, sticky="ew")
+        self.texts.bind(title, "settings.updates")
+
+        self._update_version = ctk.CTkLabel(
+            body,
+            text=ui.t("update.installed", version=self.app.VERSION),
+            font=ui.theme.font(SIZE_SMALL, mono=True),
+            text_color=ui.color("text_muted"),
+            anchor="w",
+        )
+        self._update_version.grid(row=1, column=0, sticky="w", pady=(5, 4))
+
+        self.update_switch = SwitchRow(
+            body,
+            ui,
+            "update.auto",
+            self.app.settings.auto_update,
+            command=self.app.set_auto_update,
+            icon="reset",
+        )
+        self.update_switch.grid(row=2, column=0, sticky="ew")
+
+        self.update_status = ctk.CTkLabel(
+            body,
+            text="",
+            font=ui.theme.font(SIZE_SMALL),
+            text_color=ui.color("text_muted"),
+            anchor="w",
+            justify="left",
+            wraplength=330,
+        )
+        self.update_status.grid(row=3, column=0, sticky="ew", pady=(5, 4))
+
+        buttons = ctk.CTkFrame(body, fg_color="transparent")
+        buttons.grid(row=4, column=0, sticky="ew")
+        buttons.grid_columnconfigure(1, weight=1)
+        self.update_check_button = ctk.CTkButton(
+            buttons,
+            text=ui.t("update.check"),
+            height=30,
+            corner_radius=7,
+            font=ui.theme.font(SIZE_SMALL, "bold"),
+            fg_color=ui.color("surface_alt"),
+            hover_color=ui.color("surface_high"),
+            text_color=ui.color("text"),
+            command=lambda: self.app.check_updates(manual=True),
+        )
+        self.update_check_button.grid(row=0, column=0, sticky="w")
+        self.update_action_button = ctk.CTkButton(
+            buttons,
+            text="",
+            height=30,
+            corner_radius=7,
+            font=ui.theme.font(SIZE_SMALL, "bold"),
+            fg_color=ui.color("accent"),
+            hover_color=ui.color("accent_hover"),
+            text_color=ui.color("accent_text"),
+            command=self.app.update_action,
+        )
+        self.update_action_button.grid(row=0, column=1, sticky="e")
+        self.update_action_button.grid_remove()
+
+    def _refresh_updates(self) -> None:
+        ui = self.ui
+        snapshot = self.app.update_snapshot()
+        self._update_version.configure(text=ui.t("update.installed", version=self.app.VERSION))
+        self.update_switch.set(self.app.settings.auto_update)
+        self.update_status.configure(text=str(snapshot["text"]))
+        state = str(snapshot["state"])
+        color = {
+            "latest": ui.color("success"),
+            "ready": ui.color("success"),
+            "available": ui.color("accent"),
+            "downloading": ui.color("accent"),
+            "error": ui.color("danger"),
+        }.get(state, ui.color("text_muted"))
+        self.update_status.configure(text_color=color)
+        self.update_check_button.configure(state="disabled" if snapshot["busy"] else "normal")
+        action = str(snapshot["action"])
+        if action:
+            label = ui.t("update.restart" if action == "restart" else "update.download")
+            self.update_action_button.configure(text=label)
+            self.update_action_button.grid()
+        else:
+            self.update_action_button.grid_remove()
+
     # ---------------------------------------------------------------- about
     def _build_about(self) -> None:
         ui = self.ui
@@ -443,6 +537,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.strict_switch.set(settings.strict_hotkey)
         self.hotkey_value.configure(text=self.app.hotkey_label())
         self._version_label.configure(text=ui.t("app.version_label", version=self.app.VERSION))
+        self._refresh_updates()
 
     def _entry_focused(self, entry) -> bool:
         widget = self.focus_get()

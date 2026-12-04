@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import queue
 import re
+import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -15,6 +18,8 @@ from PIL import Image
 
 from audio import AudioService
 from config import ConfigManager, default_activation_sound, default_deactivation_sound
+from config.paths import install_manifest
+from core import updates
 from core.controller import Controller
 from core.models import Mode
 from core.network import create_network_module
@@ -47,7 +52,7 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.3.3"
+    VERSION = "1.4.0"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
@@ -81,6 +86,14 @@ class GhostWireApp(ctk.CTk):
         self._session_started = 0.0
         self._no_packet_warned = False
         self._ka_warned = False
+        self._update_state = "idle"
+        self._update_info = None
+        self._update_path = None
+        self._update_busy = False
+        self._update_error = ""
+        self._update_percent = 0
+        self._update_apply_after_download = False
+        self._updating = False
 
         self._configure_window()
         self._build_ui()
@@ -91,6 +104,7 @@ class GhostWireApp(ctk.CTk):
         self.after(120, self._tick)
         self.after(120, self._fit_height)
         self.after(700, self._auto_request_admin)
+        self.after(2500, self._auto_update_check)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ------------------------------------------------------------- services
@@ -597,6 +611,13 @@ class GhostWireApp(ctk.CTk):
             return
         if is_admin() or not isinstance(self.controller.network, ProcessUdpNetworkModule):
             return
+        manifest = install_manifest()
+        if manifest.is_file():
+            try:
+                if json.loads(manifest.read_text(encoding="utf-8")).get("always_admin") is False:
+                    return
+            except (OSError, ValueError):
+                pass
         self.request_elevation(quiet=True)
 
     def request_elevation(self, quiet: bool = False) -> None:
@@ -855,6 +876,175 @@ class GhostWireApp(ctk.CTk):
             LOG.exception("tick failed")
         self.after(250, self._tick)
 
+    # ---------------------------------------------------------------- updates
+    def _auto_update_check(self) -> None:
+        if not getattr(sys, "frozen", False):
+            self._update_state = "source_only"
+            self._refresh_views()
+            return
+        if updates.helper_path() is None:
+            self._update_state = "portable"
+            self._refresh_views()
+            return
+        if self.settings.auto_update:
+            self.check_updates(manual=False)
+
+    def check_updates(self, manual: bool = True) -> None:
+        if not getattr(sys, "frozen", False):
+            self._update_state = "source_only"
+            self._refresh_views()
+            return
+        if updates.helper_path() is None:
+            self._update_state = "portable"
+            self._refresh_views()
+            return
+        if self._update_busy:
+            return
+        self._update_busy = True
+        self._update_state = "checking"
+        self._update_error = ""
+        self._refresh_views()
+        threading.Thread(target=self._update_worker, args=(manual,), daemon=True).start()
+
+    def _update_worker(self, manual: bool) -> None:
+        try:
+            info = updates.check_for_update(self.VERSION)
+        except Exception as exc:  # noqa: BLE001
+            self.post(lambda error=str(exc): self._update_checked(None, error, manual))
+            return
+        self.post(lambda: self._update_checked(info, "", manual))
+
+    def _update_checked(self, info, error: str, manual: bool) -> None:
+        self._update_busy = False
+        if error:
+            self._update_state = "error"
+            self._update_error = error
+            self._refresh_views()
+            return
+        if info is None:
+            LOG.info("update check: already up to date (%s)", self.VERSION)
+            self._update_info = None
+            self._update_state = "latest"
+            self._refresh_views()
+            return
+        LOG.info("update available: %s", info.version)
+        self._update_info = info
+        self._update_state = "available"
+        self._refresh_views()
+        if self.settings.auto_update:
+            self._begin_download(auto_apply=False)
+        elif manual:
+            self.show_toast(self.ui.t("update.available", version=info.version), "info")
+
+    def _begin_download(self, auto_apply: bool = False) -> None:
+        if self._update_busy or self._update_info is None:
+            return
+        self._update_busy = True
+        self._update_state = "downloading"
+        self._update_percent = 0
+        self._update_apply_after_download = auto_apply
+        self._refresh_views()
+        threading.Thread(
+            target=self._download_worker, args=(self._update_info,), daemon=True
+        ).start()
+
+    def _download_worker(self, info) -> None:  # noqa: ANN001
+        try:
+            path = updates.download_update(info, progress=self._update_progress)
+        except Exception as exc:  # noqa: BLE001
+            self.post(lambda error=str(exc): self._download_done(None, error))
+            return
+        self.post(lambda: self._download_done(path, ""))
+
+    def _update_progress(self, percent: int) -> None:
+        self.post(lambda: self._set_update_progress(percent))
+
+    def _set_update_progress(self, percent: int) -> None:
+        self._update_percent = max(0, min(100, int(percent)))
+        self._refresh_views()
+
+    def _download_done(self, path, error: str) -> None:  # noqa: ANN001
+        self._update_busy = False
+        if error:
+            self._update_state = "error"
+            self._update_error = error
+            self._refresh_views()
+            return
+        LOG.info("update downloaded: %s", path)
+        self._update_path = path
+        self._update_state = "ready"
+        self._update_percent = 100
+        self._refresh_views()
+        if self._update_info is not None:
+            self.show_toast(
+                self.ui.t("update.ready", version=self._update_info.version), "success"
+            )
+        if self._update_apply_after_download:
+            self._update_apply_after_download = False
+            self.after(400, self.restart_for_update)
+
+    def set_auto_update(self, enabled: bool) -> None:
+        self.settings.auto_update = bool(enabled)
+        self._save()
+        self._refresh_views()
+        if enabled and self._update_state == "available":
+            self._begin_download(auto_apply=False)
+
+    def update_snapshot(self) -> dict[str, object]:
+        info = self._update_info
+        version = info.version if info else ""
+        state = self._update_state
+        texts = {
+            "idle": self.ui.t("update.idle"),
+            "source_only": self.ui.t("update.source_only"),
+            "portable": self.ui.t("update.portable"),
+            "checking": self.ui.t("update.checking"),
+            "latest": self.ui.t("update.latest", version=self.VERSION),
+            "available": self.ui.t("update.available", version=version),
+            "downloading": self.ui.t(
+                "update.downloading", version=version, percent=self._update_percent
+            ),
+            "ready": self.ui.t("update.ready", version=version),
+            "error": self.ui.t("update.error", error=self._update_error),
+        }
+        action = ""
+        if state == "available" and not self.settings.auto_update:
+            action = "download"
+        elif state == "ready":
+            action = "restart"
+        return {
+            "state": state,
+            "text": texts.get(state, texts["idle"]),
+            "action": action,
+            "busy": self._update_busy,
+            "version": version,
+        }
+
+    def update_action(self) -> None:
+        snapshot = self.update_snapshot()
+        if snapshot["action"] == "download":
+            self._begin_download(auto_apply=True)
+        elif snapshot["action"] == "restart":
+            self.restart_for_update()
+
+    def restart_for_update(self) -> None:
+        if self._update_state == "available" and self._update_path is None:
+            self._begin_download(auto_apply=True)
+            return
+        if self._update_path is not None:
+            self._apply_update(restart=True)
+
+    def _apply_update(self, restart: bool) -> None:
+        if not getattr(sys, "frozen", False) or self._update_path is None:
+            self.show_toast(self.ui.t("update.helper_missing"), "error")
+            return
+        if not updates.launch_helper(self._update_path, restart=restart):
+            self.show_toast(self.ui.t("update.helper_missing"), "error")
+            return
+        LOG.info("handing over to updater (restart=%s)", restart)
+        self._updating = True
+        self._on_close()
+
     # ---------------------------------------------------------------- persist
     def _save(self) -> None:
         if not self._config.save(self.settings):
@@ -864,6 +1054,12 @@ class GhostWireApp(ctk.CTk):
 
     def _on_close(self) -> None:
         try:
+            if (
+                not self._updating
+                and self._update_path is not None
+                and self._update_state == "ready"
+            ):
+                updates.launch_helper(self._update_path, restart=False)
             if self.controller.is_active:
                 self.controller.stop("shutdown")
             self._hotkeys.stop()

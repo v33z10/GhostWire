@@ -7,6 +7,7 @@ Silent mode is used by the build tests:
 
 from __future__ import annotations
 
+import ctypes
 import os
 import shutil
 import subprocess
@@ -25,6 +26,22 @@ CREATE_NO_WINDOW = 0x08000000
 
 BASE = Path(__file__).resolve().parent
 PROJECT = BASE.parent
+
+
+def enable_dark_titlebar(root) -> None:  # noqa: ANN001
+    """Ask DWM for the dark title bar; falls back silently on old Windows."""
+    try:
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        value = ctypes.c_int(1)
+        for attribute in (20, 19):  # Win11, then Win10
+            result = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value)
+            )
+            if result == 0:
+                break
+    except Exception:  # pragma: no cover
+        pass
 
 
 def payload_dir() -> Path:
@@ -255,7 +272,7 @@ def gui_main(options: dict) -> int:
 
     root = tk.Tk()
     root.title(f"GhostWire {VERSION} Setup")
-    root.geometry("580x520")
+    root.geometry("560x1")
     root.resizable(False, False)
     root.configure(bg=bg)
     icon = resource("assets/app.ico")
@@ -278,16 +295,16 @@ def gui_main(options: dict) -> int:
 
     tk.Label(
         root, text="GhostWire", bg=bg, fg=text, font=("Segoe UI Black", 22)
-    ).pack(anchor="w", padx=28, pady=(24, 0))
+    ).pack(anchor="w", padx=24, pady=(18, 0))
     label(root, f"Version {VERSION}  ·  by {PUBLISHER}", 10, muted).pack(
-        anchor="w", padx=28, pady=(0, 16)
+        anchor="w", padx=24, pady=(0, 12)
     )
 
     form = tk.Frame(root, bg=bg)
-    form.pack(fill="x", padx=28)
+    form.pack(fill="x", padx=24)
     label(form, "Install folder", 10, muted).pack(anchor="w")
     path_row = tk.Frame(form, bg=bg)
-    path_row.pack(fill="x", pady=(4, 14))
+    path_row.pack(fill="x", pady=(4, 10))
     path_var = tk.StringVar(value=str(options["dir"]))
     entry = tk.Entry(
         path_row,
@@ -339,29 +356,31 @@ def gui_main(options: dict) -> int:
             bd=0,
         )
 
-    check("Create a desktop shortcut", desktop_var).pack(anchor="w", padx=28, pady=2)
-    check("Create a Start Menu shortcut", start_var).pack(anchor="w", padx=28, pady=2)
+    check("Create a desktop shortcut", desktop_var).pack(anchor="w", padx=24, pady=1)
+    check("Create a Start Menu shortcut", start_var).pack(anchor="w", padx=24, pady=1)
     check(
         "Always run as administrator (shortcut includes UAC)",
         admin_var,
         accent,
-    ).pack(anchor="w", padx=28, pady=2)
+    ).pack(anchor="w", padx=24, pady=1)
     check("Launch GhostWire after installation", launch_var).pack(
-        anchor="w", padx=28, pady=2
+        anchor="w", padx=24, pady=1
     )
-    label(
+    taskbar_note = label(
         root,
         "Windows does not allow apps to pin themselves to the taskbar. After installation, "
         "open the Start Menu, right-click GhostWire and choose Pin to taskbar.",
         9,
         muted,
-    ).pack(anchor="w", padx=28, pady=(12, 6))
+    )
+    taskbar_note.configure(wraplength=512)
+    taskbar_note.pack(anchor="w", padx=24, pady=(8, 4))
 
     status = label(root, "", 10, muted)
-    status.pack(anchor="w", padx=28, pady=(8, 0))
+    status.pack(anchor="w", padx=24, pady=(6, 0))
 
     buttons = tk.Frame(root, bg=bg)
-    buttons.pack(fill="x", padx=28, pady=18)
+    buttons.pack(fill="x", padx=24, pady=12)
     install_button = tk.Button(
         buttons,
         text="Install",
@@ -399,6 +418,12 @@ def gui_main(options: dict) -> int:
         root.update_idletasks()
         root.after(900, root.destroy)
 
+    root.update_idletasks()
+    height = max(380, root.winfo_reqheight())
+    root.geometry(f"560x{height}")
+    enable_dark_titlebar(root)
+    root.update_idletasks()
+    enable_dark_titlebar(root)
     root.mainloop()
     return 0
 

@@ -59,7 +59,9 @@
     "saved": "Keep-Alive patterns saved",
     "dialog_title": "Keep-Alive bytes",
     "unit": "B",
-    "teleport_weak": "Teleport with Keep-Alive above 200 passes movement packets and weakens the freeze. Use 1-200 for Teleport."
+    "teleport_weak": "Teleport with Keep-Alive above 200 passes movement packets and weakens the freeze. Use 1-200 for Teleport.",
+    "too_large": "Keep-Alive values near 1000+ pass almost all game traffic and disable most of the hold.",
+    "freeze_weak": "In Freeze, Keep-Alive above ~80 can pass movement updates and weaken the hold. Use 1-64 for Freeze."
   },
   "auto": {
     "title": "Auto-shutdown",

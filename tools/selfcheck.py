@@ -585,13 +585,15 @@ def test_process_loop() -> None:
             opened.append(self.filter)
             return self
 
-        def recv(self):
-            while not self.closed:
-                try:
-                    return received.get(timeout=0.05)
-                except queue_module.Empty:
-                    continue
-            raise RuntimeError("handle closed")
+        def recv(self, timeout=None):
+            if self.closed:
+                raise RuntimeError("handle closed")
+            try:
+                return received.get(timeout=timeout if timeout is not None else 0.05)
+            except queue_module.Empty:
+                if timeout is not None:
+                    raise TimeoutError() from None
+                return self.recv()
 
         def send(self, packet) -> None:  # noqa: ANN001
             sent.append(packet)
@@ -633,6 +635,19 @@ def test_process_loop() -> None:
         received.put(FakePacket(False, 5000, 53640, b"\x05\x06\x07\x08\x09"))
         time.sleep(0.4)
         check("outbound still passes", len(sent) == 3, str(len(sent)))
+
+        started = time.monotonic()
+        module.deactivate()
+        stop_ms = (time.monotonic() - started) * 1000
+        check("stop is fast", stop_ms < 700, f"{stop_ms:.0f} ms")
+        check("worker stopped", module._worker is None and not module.is_active)
+
+        for _ in range(3):
+            started = time.monotonic()
+            module.activate(Mode.FREEZE)
+            module.deactivate()
+            cycle_ms = (time.monotonic() - started) * 1000
+            check("start/stop cycle", cycle_ms < 900, f"{cycle_ms:.0f} ms")
     finally:
         module.deactivate()
         process_module.is_admin, process_module.pids_for_processes, process_module.ports_for_pids = original

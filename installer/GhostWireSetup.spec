@@ -1,6 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files
+
 PROJECT = Path(SPECPATH).parent
 
 a = Analysis(
@@ -11,7 +13,9 @@ a = Analysis(
         (str(PROJECT / "dist" / "GhostWire.exe"), "payload"),
         (str(PROJECT / "dist" / "GhostWireHelper.exe"), "payload"),
         (str(PROJECT / "assets" / "app.ico"), "assets"),
-    ],
+        (str(PROJECT / "assets" / "app.png"), "assets"),
+    ]
+    + collect_data_files("customtkinter"),
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

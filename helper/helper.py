@@ -149,6 +149,48 @@ def remove_shortcuts() -> None:
         log(f"registry removal failed: {exc}")
 
 
+def delete_task() -> None:
+    try:
+        subprocess.run(
+            ["schtasks", "/Delete", "/TN", "GhostWire", "/F"],
+            capture_output=True,
+            creationflags=CREATE_NO_WINDOW,
+            check=False,
+        )
+    except OSError:
+        pass
+
+
+def launch_mode(args: list[str]) -> int:
+    task = args[args.index("--task") + 1] if "--task" in args else ""
+    target = args[args.index("--target") + 1] if "--target" in args else ""
+    if task:
+        try:
+            result = subprocess.run(
+                ["schtasks", "/Run", "/TN", task],
+                capture_output=True,
+                creationflags=CREATE_NO_WINDOW,
+                check=False,
+            )
+            if result.returncode == 0:
+                log(f"launched via task {task}")
+                return 0
+            log(f"task launch failed ({result.returncode}): {result.stderr!r}")
+        except OSError as exc:
+            log(f"task launch error: {exc}")
+    if target:
+        try:
+            subprocess.Popen(
+                [target], cwd=str(Path(target).parent), close_fds=True
+            )
+            log(f"launched directly {target}")
+            return 0
+        except OSError as exc:
+            log(f"direct launch failed: {exc}")
+            message("Could not start GhostWire. Reinstall it from the setup.", error=True)
+    return 1
+
+
 def close_app() -> None:
     for image in ("GhostWire.exe",):
         try:
@@ -228,6 +270,7 @@ def uninstall_mode(args: list[str]) -> int:
 
     log(f"uninstall cleanup dir={install_dir}")
     close_app()
+    delete_task()
     remove_shortcuts()
     remove_tree(install_dir)
     appdata = os.environ.get("APPDATA")
@@ -242,12 +285,14 @@ def uninstall_mode(args: list[str]) -> int:
 
 def main() -> int:
     args = sys.argv[1:]
+    if "--launch" in args:
+        return launch_mode(args)
     if "--update" in args:
         return update_mode(args)
     if "--uninstall" in args:
         return uninstall_mode(args)
     if "--version" in args:
-        print("GhostWireHelper 1.4.1")
+        print("GhostWireHelper 1.5.0")
         return 0
     message("Unknown helper mode.", error=True)
     return 2

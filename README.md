@@ -13,16 +13,17 @@ A compact Windows lag switch. GhostWire finds the game's UDP sockets and holds o
 - **Process-scoped hold** — only the selected process's UDP sockets are filtered.
 - **Freeze** — drops inbound traffic: opponents freeze on your screen, your input still reaches the server.
 - **Teleport** — drops both directions: nobody moves on your screen, nobody sees you move; on release you snap to the server position.
-- **Keep-Alive** — forwards UDP payloads up to N bytes (1-9999) so the heartbeat survives. `9999` is effectively pass-through.
+- **Keep-Alive** — forwards UDP payloads up to N bytes (1-9999) so the heartbeat survives. For Freeze use 1-64; large values pass movement updates and weaken the hold. `9999` is effectively pass-through.
 - **Auto-stop**, global hotkeys, always-on-top, mini mode, activation/deactivation sounds.
 - **Automatic updates** from GitHub releases with SHA-256 verification; installs on exit or on demand.
-- **Per-user installer** with desktop/Start Menu shortcuts, optional admin shortcut and uninstall entry.
+- **Fast, reliable stop** — the packet reader uses a short receive timeout, so the handle closes and traffic returns immediately.
+- **Per-user installer** with dark rounded UI, desktop/Start Menu shortcuts, an optional no-UAC administrator task, and `uninstall.exe` for Windows Settings. The no-UAC mode uses a Windows scheduled task and asks for one confirmation during setup; if the task cannot be created, the setup stops instead of pretending.
 - **English and Russian**, switchable live.
 - Settings and logs in `%APPDATA%\GhostWire\`; one instance only; asks for UAC on launch.
 
 ## Quick start
 
-1. Run `GhostWire-Setup-*.exe`, choose shortcuts and whether the app should always start as administrator.
+1. Run `GhostWire-Setup-*.exe`, choose shortcuts and whether the app should always start as administrator. The no-UAC option needs one Windows confirmation during setup.
 2. Launch GhostWire from the shortcut and confirm UAC.
 3. Start the game and join a match.
 4. If the bottom strip says the process is not running, open **Settings → Traffic → Detect** and pick the game.
@@ -76,6 +77,7 @@ Or `powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1` to bui
 - **No packets matched** — wrong process name or no match joined yet; use **Detect**, then wait for `... sockets`.
 - **The game catches up for 1-5 s after release** — the server resends what was dropped. Keep holds to 3-10 s and stop in a calm moment.
 - **Taskbar pin** — Windows blocks programmatic pinning; after installation open the Start Menu, right-click GhostWire, choose **Pin to taskbar**.
+- **Uninstall** — use Windows Settings → Apps, or the **Remove** button in the setup. The setup installs `uninstall.exe` and registers it in Apps & Features.
 - **Update check failed** — GitHub is unreachable or rate-limited; download the latest release manually from the Releases page.
 
 ## Scope
@@ -96,15 +98,16 @@ GhostWire is a network-laboratory and single-player testing tool. Use it only wh
 
 - **Freeze** — удерживает входящий поток: соперники замирают у вас, ваш ввод доходит до сервера.
 - **Teleport** — удерживает оба направления: у вас никто не двигается, вас тоже не видят; после отпускания вы прыгаете к серверной позиции.
-- **Keep-Alive** — пропускает UDP payload до N байт (1-9999), чтобы heartbeat не оборвался. `9999` фактически отключает удержание.
+- **Keep-Alive** — пропускает UDP payload до N байт (1-9999), чтобы heartbeat не оборвался. Для Freeze ставьте 1-64; большие значения пропускают движение и ослабляют удержание. `9999` фактически отключает удержание.
 - **Автообновление** с GitHub-релизов с проверкой SHA-256; установка при выходе или по кнопке.
-- **Установщик** для пользователя: ярлыки на рабочем столе и в меню Пуск, опциональный ярлык от администратора, запись в «Установка и удаление программ».
+- **Быстрая остановка** — чтение пакетов с коротким таймаутом, поэтому handle закрывается и интернет возвращается сразу.
+- **Установщик** с тёмным закруглённым интерфейсом: ярлыки на рабочем столе и в меню Пуск, опциональный запуск от администратора без UAC (через задачу Windows), `uninstall.exe` для «Установки и удаления программ». Режим без UAC создаёт задачу Windows и просит одно подтверждение при установке; если задачу создать нельзя, установка не притворяется успешной.
 - Авто-стоп, глобальные хоткеи, поверх окон, мини-режим, звуки, EN/RU.
 - Настройки и логи в `%APPDATA%\GhostWire\`; один экземпляр; UAC при запуске.
 
 ## Быстрый старт
 
-Запустите `GhostWire-Setup-*.exe`, выберите ярлыки и режим администратора. Затем откройте GhostWire, подтвердите UAC и войдите в матч. Если внизу написано, что процесс не найден — **Настройки → Трафик → Определить**. Нажмите **Запустить**, держите 3-10 секунд.
+Запустите `GhostWire-Setup-*.exe`, выберите ярлыки и режим администратора. Для режима без UAC установщик один раз попросит подтверждение Windows. Затем откройте GhostWire и войдите в матч. Если внизу написано, что процесс не найден — **Настройки → Трафик → Определить**. Нажмите **Запустить**, держите 3-10 секунд.
 
 ## Хоткеи и Keep-Alive
 
@@ -124,6 +127,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 - Нет пакетов — проверьте процесс через **Определить** и дождитесь матча.
 - Игра догоняет 1-5 с после стопа — сервер досылает отброшенное; держите удержание 3-10 с.
 - Закрепить на панели задач — Windows запрещает программам делать это самим; после установки откройте меню Пуск, ПКМ по GhostWire → **Закрепить на панели задач**.
+- Удаление — через «Параметры → Приложения» или кнопку **Удалить** в установщике. Setup ставит `uninstall.exe` и регистрирует его в системе.
 - Не проверяются обновления — GitHub недоступен или сработал лимит; скачайте релиз вручную.
 
 Инструмент для сетевых тестов и одиночной игры. Используйте только там, где lag switching разрешён.

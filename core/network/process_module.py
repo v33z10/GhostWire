@@ -48,7 +48,7 @@ __all__ = [
 DEFAULT_PROCESSES = ("RobloxPlayerBeta.exe", "Windows10Universal.exe")
 DEFAULT_PROCESS = DEFAULT_PROCESSES[0]
 _MAX_FILTER_PORTS = 48
-_DRAIN_SECONDS = 0.35
+_DRAIN_SECONDS = 0.12
 
 
 def build_udp_filter(ports: Iterable[int]) -> str:
@@ -248,6 +248,7 @@ class ProcessUdpNetworkModule(NetworkModule):
             handle = self._handle
             worker = self._worker
             monitor = self._monitor
+        started = time.monotonic()
         if self._drain_until:
             time.sleep(_DRAIN_SECONDS)
         with self._lock:
@@ -259,7 +260,7 @@ class ProcessUdpNetworkModule(NetworkModule):
             self._close_handle(handle)
         for thread in (worker, monitor):
             if thread is not None and thread is not threading.current_thread():
-                thread.join(timeout=2.0)
+                thread.join(timeout=1.0)
         LOG.info(
             "process module deactivated (%d packets held, keep-alive <= %s passed %d, top payload sizes %s)",
             self._packets_held,
@@ -267,6 +268,7 @@ class ProcessUdpNetworkModule(NetworkModule):
             self._keepalive_passed,
             self.packet_sizes(),
         )
+        LOG.info("process module stop took %.0f ms", (time.monotonic() - started) * 1000)
 
     def set_mode(self, mode: Mode) -> None:
         self._mode = mode
@@ -317,7 +319,9 @@ class ProcessUdpNetworkModule(NetworkModule):
             if handle is None:
                 break
             try:
-                packet = handle.recv()
+                packet = self._receive(handle)
+            except TimeoutError:
+                continue
             except Exception as exc:  # noqa: BLE001 - handle closed on purpose
                 with self._lock:
                     self._handle = None
@@ -342,6 +346,14 @@ class ProcessUdpNetworkModule(NetworkModule):
             handle, self._handle = self._handle, None
         if handle is not None:
             self._close_handle(handle)
+
+    @staticmethod
+    def _receive(handle: Any) -> Any:
+        """Receive with a short timeout so stop never waits for a packet."""
+        try:
+            return handle.recv(timeout=0.05)
+        except TypeError:  # older pydivert / test doubles without timeout
+            return handle.recv()
 
     def _process(self, handle: Any, packet: Any) -> None:
         self._packets_seen += 1

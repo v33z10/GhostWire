@@ -72,6 +72,7 @@ python -m PyInstaller --noconfirm --clean GhostWire.spec
 Or `powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1` to build the app, helper and installer together. Results: `dist\GhostWire-<version>.exe` and `dist\GhostWire-Setup-<version>.exe`.
 
 ## Troubleshooting
+- If the portable one-file build reports `Could not create temporary directory!`, download `GhostWire-NoTemp-*.zip` from Releases, extract it, and run `GhostWire.exe` with the `_internal` folder beside it.
 
 - **Start opens the admin dialog** — confirm UAC or use **Restart as administrator**.
 - **No packets matched** — wrong process name or no match joined yet; use **Detect**, then wait for `... sockets`.

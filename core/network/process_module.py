@@ -245,7 +245,6 @@ class ProcessUdpNetworkModule(NetworkModule):
             # Keep reading for a moment with holds disabled so queued packets
             # are re-injected instead of being discarded when the handle closes.
             self._drain_until = time.monotonic() + _DRAIN_SECONDS
-            handle = self._handle
             worker = self._worker
             monitor = self._monitor
         started = time.monotonic()
@@ -253,7 +252,11 @@ class ProcessUdpNetworkModule(NetworkModule):
             time.sleep(_DRAIN_SECONDS)
         with self._lock:
             self._stop.set()
-            self._handle = None
+            # The endpoint monitor may have replaced the handle while packets
+            # were draining. Close the current handle, not the stale one from
+            # before the drain interval, or the replacement can keep filtering.
+            handle, self._handle = self._handle, None
+            self._drain_until = 0.0
             self._worker = None
             self._monitor = None
         if handle is not None:

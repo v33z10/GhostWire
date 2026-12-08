@@ -292,7 +292,7 @@ def main() -> int:
     if "--uninstall" in args:
         return uninstall_mode(args)
     if "--version" in args:
-        print("GhostWireHelper 1.5.0")
+        print("GhostWireHelper 1.5.1")
         return 0
     message("Unknown helper mode.", error=True)
     return 2

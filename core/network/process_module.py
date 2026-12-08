@@ -49,6 +49,8 @@ DEFAULT_PROCESSES = ("RobloxPlayerBeta.exe", "Windows10Universal.exe")
 DEFAULT_PROCESS = DEFAULT_PROCESSES[0]
 _MAX_FILTER_PORTS = 48
 _DRAIN_SECONDS = 0.12
+_MAX_RECEIVE_RETRIES = 3
+_RECEIVE_RETRY_DELAY = 0.1
 
 
 def build_udp_filter(ports: Iterable[int]) -> str:
@@ -317,6 +319,7 @@ class ProcessUdpNetworkModule(NetworkModule):
             return self._handle
 
     def _run(self) -> None:
+        receive_failures = 0
         while not self._stop.is_set():
             handle = self._open_handle()
             if handle is None:
@@ -327,20 +330,41 @@ class ProcessUdpNetworkModule(NetworkModule):
                 continue
             except Exception as exc:  # noqa: BLE001 - handle closed on purpose
                 with self._lock:
-                    self._handle = None
-                if self._stop.is_set():
+                    stopping = self._stop.is_set()
+                    restarting = self._restart.is_set()
+                    if self._handle is handle:
+                        self._handle = None
+                self._close_handle(handle)
+                if stopping:
                     break
-                if self._restart.is_set():
+                if restarting:
                     self._restart.clear()
+                    receive_failures = 0
                     continue
-                if self._drain_until and time.monotonic() < self._drain_until:
-                    continue
+
+                receive_failures += 1
                 self._last_error = str(exc)
-                LOG.warning("WinDivert receive failed: %s", exc)
-                break
+                if receive_failures > _MAX_RECEIVE_RETRIES:
+                    LOG.error(
+                        "WinDivert receive failed after %d recovery attempts: %s",
+                        _MAX_RECEIVE_RETRIES,
+                        exc,
+                    )
+                    break
+                LOG.warning(
+                    "WinDivert receive failed; reopening handle (%d/%d): %s",
+                    receive_failures,
+                    _MAX_RECEIVE_RETRIES,
+                    exc,
+                )
+                if self._stop.wait(_RECEIVE_RETRY_DELAY):
+                    break
+                continue
 
             try:
                 self._process(handle, packet)
+                receive_failures = 0
+                self._last_error = None
             except Exception:  # noqa: BLE001 - never kill the worker
                 LOG.exception("packet handling failed")
 

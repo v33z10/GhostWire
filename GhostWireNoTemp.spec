@@ -5,7 +5,7 @@ Build:
     python -m PyInstaller --noconfirm --clean GhostWireNoTemp.spec
 
 Output:
-    dist/GhostWire-1.5.1-NoTemp/GhostWire.exe
+    dist/GhostWire-1.5.2-NoTemp/GhostWire.exe
 """
 
 from pathlib import Path
@@ -64,5 +64,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="GhostWire-1.5.1-NoTemp",
+    name="GhostWire-1.5.2-NoTemp",
 )

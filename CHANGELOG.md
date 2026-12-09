@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.3
+
+- Stop the traffic filter as soon as its packet queue is idle, while forwarding packets already queued for reinjection. The stop path now has a short bounded drain instead of an unconditional wait.
+- Build and publish the no-temp portable ZIP so users whose Windows temp directory blocks one-file extraction have a working fallback.
+
+### Русский
+
+- При остановке фильтр теперь ждёт только опустошения очереди и пропускает уже перехваченные пакеты; прежнее фиксированное ожидание заменено коротким ограниченным дренажем.
+- Сборка релиза теперь создаёт ZIP-портативную версию без распаковки во временную папку.
+
 ## 1.5.2
 
 - Recover from temporary WinDivert receive failures by closing and reopening the affected handle, with up to three bounded retries. A single transient receive error no longer disables the active network session.

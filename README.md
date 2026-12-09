@@ -69,7 +69,7 @@ python -m pip install pyinstaller
 python -m PyInstaller --noconfirm --clean GhostWire.spec
 ```
 
-Or `powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1` to build the app, helper and installer together. Results: `dist\GhostWire-<version>.exe` and `dist\GhostWire-Setup-<version>.exe`.
+Or `powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1` to build the app, helper, installer and no-temp fallback. Results: `dist\GhostWire-<version>.exe`, `dist\GhostWire-Setup-<version>.exe` and `dist\GhostWire-NoTemp-<version>.zip`.
 
 ## Troubleshooting
 - If the portable one-file build reports `Could not create temporary directory!`, download `GhostWire-NoTemp-*.zip` from Releases, extract it, and run `GhostWire.exe` with the `_internal` folder beside it.

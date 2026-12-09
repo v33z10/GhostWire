@@ -48,7 +48,8 @@ __all__ = [
 DEFAULT_PROCESSES = ("RobloxPlayerBeta.exe", "Windows10Universal.exe")
 DEFAULT_PROCESS = DEFAULT_PROCESSES[0]
 _MAX_FILTER_PORTS = 48
-_DRAIN_SECONDS = 0.12
+_RECEIVE_TIMEOUT_SECONDS = 0.05
+_MAX_DRAIN_SECONDS = 0.1
 _MAX_RECEIVE_RETRIES = 3
 _RECEIVE_RETRY_DELAY = 0.1
 
@@ -241,31 +242,42 @@ class ProcessUdpNetworkModule(NetworkModule):
 
     def deactivate(self) -> None:
         with self._lock:
-            if not self._active and self._handle is None:
+            if (
+                not self._active
+                and self._handle is None
+                and self._worker is None
+                and self._monitor is None
+            ):
                 return
             self._active = False
-            # Keep reading for a moment with holds disabled so queued packets
-            # are re-injected instead of being discarded when the handle closes.
-            self._drain_until = time.monotonic() + _DRAIN_SECONDS
+            # Stop the monitor immediately and let the packet worker reinject
+            # anything already queued. It exits as soon as the queue is idle,
+            # with a hard limit for a continuously busy connection.
+            self._drain_until = time.monotonic() + _MAX_DRAIN_SECONDS
+            self._stop.set()
             worker = self._worker
             monitor = self._monitor
         started = time.monotonic()
-        if self._drain_until:
-            time.sleep(_DRAIN_SECONDS)
+        if worker is not None and worker is not threading.current_thread():
+            worker.join(timeout=_MAX_DRAIN_SECONDS + _RECEIVE_TIMEOUT_SECONDS)
+        # Older pydivert versions may not support recv(timeout=...), so force
+        # close only if the worker did not leave on its own.
+        if worker is not None and worker.is_alive():
+            with self._lock:
+                handle, self._handle = self._handle, None
+            if handle is not None:
+                self._close_handle(handle)
+            if worker is not threading.current_thread():
+                worker.join(timeout=1.0)
+        if monitor is not None and monitor is not threading.current_thread():
+            monitor.join(timeout=0.25)
         with self._lock:
-            self._stop.set()
-            # The endpoint monitor may have replaced the handle while packets
-            # were draining. Close the current handle, not the stale one from
-            # before the drain interval, or the replacement can keep filtering.
             handle, self._handle = self._handle, None
             self._drain_until = 0.0
             self._worker = None
             self._monitor = None
         if handle is not None:
             self._close_handle(handle)
-        for thread in (worker, monitor):
-            if thread is not None and thread is not threading.current_thread():
-                thread.join(timeout=1.0)
         LOG.info(
             "process module deactivated (%d packets held, keep-alive <= %s passed %d, top payload sizes %s)",
             self._packets_held,
@@ -320,13 +332,20 @@ class ProcessUdpNetworkModule(NetworkModule):
 
     def _run(self) -> None:
         receive_failures = 0
-        while not self._stop.is_set():
+        while True:
+            if self._stop.is_set() and (
+                self._drain_until <= 0.0
+                or time.monotonic() >= self._drain_until
+            ):
+                break
             handle = self._open_handle()
             if handle is None:
                 break
             try:
                 packet = self._receive(handle)
             except TimeoutError:
+                if self._stop.is_set():
+                    break
                 continue
             except Exception as exc:  # noqa: BLE001 - handle closed on purpose
                 with self._lock:
@@ -378,7 +397,7 @@ class ProcessUdpNetworkModule(NetworkModule):
     def _receive(handle: Any) -> Any:
         """Receive with a short timeout so stop never waits for a packet."""
         try:
-            return handle.recv(timeout=0.05)
+            return handle.recv(timeout=_RECEIVE_TIMEOUT_SECONDS)
         except TypeError:  # older pydivert / test doubles without timeout
             return handle.recv()
 
@@ -468,17 +487,18 @@ class ProcessUdpNetworkModule(NetworkModule):
             except Exception:  # noqa: BLE001 - table read must not kill the thread
                 LOG.debug("endpoint refresh failed", exc_info=True)
                 continue
-            if not pids:
-                continue
             with self._lock:
+                if self._stop.is_set():
+                    break
+                if not pids:
+                    continue
                 changed = bool(ports) and self._ports.isdisjoint(ports)
                 self._pids = pids
                 if ports:
                     self._ports = ports
-            if changed and ports:
-                LOG.info("UDP endpoints moved: %s", sorted(ports))
-                self._restart.set()
-                with self._lock:
+                if changed and ports:
+                    LOG.info("UDP endpoints moved: %s", sorted(ports))
+                    self._restart.set()
                     handle = self._handle
-                if handle is not None:
-                    self._close_handle(handle)
+                    if handle is not None:
+                        self._close_handle(handle)

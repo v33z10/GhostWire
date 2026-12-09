@@ -1,3 +1,3 @@
 ﻿"""Single source of truth for the installer version."""
 
-VERSION = "1.5.2"
+VERSION = "1.5.3"

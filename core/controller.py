@@ -77,12 +77,13 @@ class Controller:
         except NetworkError as exc:
             LOG.warning("mode switch failed: %s", exc)
 
-    def replace_network(self, network: NetworkModule) -> None:
+    def replace_network(self, network: NetworkModule) -> bool:
         """Swap the backend (for example after changing the target process)."""
-        if self.is_active:
-            self.stop("module_change")
+        if self.is_active and not self.stop("module_change"):
+            return False
         self._network = network
         self._push_keepalive()
+        return True
 
     def set_keepalive_size(self, size: int) -> None:
         self._settings.keepalive_size = max(1, min(9999, int(size)))
@@ -131,9 +132,15 @@ class Controller:
             self._emit(
                 ("error", {"error": str(exc), "kind": "network", "code": exc.code})
             )
+            return False
         except Exception as exc:  # noqa: BLE001
             LOG.exception("unexpected deactivation failure")
             self._emit(("error", {"error": str(exc), "kind": "network", "code": "generic"}))
+            return False
+
+        if self._network.is_active:
+            self._emit(("error", {"error": "backend is still active", "kind": "network", "code": "module"}))
+            return False
 
         self._status = Status.IDLE
         self._deadline = None
@@ -148,6 +155,9 @@ class Controller:
 
     def tick(self) -> float | None:
         """Called periodically by the UI; stops the session when time is up."""
+        if self.is_active and self._network.timed_out:
+            self.stop("auto")
+            return None
         if self.is_active and not self._network.is_active:
             LOG.error("network backend stopped unexpectedly")
             self._emit(
@@ -175,6 +185,7 @@ class Controller:
             self._deadline = time.monotonic() + seconds
         else:
             self._deadline = None
+        self._network.set_deadline(self._deadline)
 
     def _rearm_deadline(self) -> None:
         if not self.is_active:
@@ -189,6 +200,7 @@ class Controller:
                 self._deadline = min(self._deadline, time.monotonic() + seconds)
         else:
             self._deadline = None
+        self._network.set_deadline(self._deadline)
 
     def _play_sound(self, kind: str) -> None:
         enabled, raw = self._settings.sound_for(kind)

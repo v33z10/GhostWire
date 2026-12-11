@@ -66,5 +66,12 @@ class NetworkModule(ABC):
     def is_active(self) -> bool:
         """Whether traffic is currently held."""
 
+    def set_deadline(self, deadline: float | None) -> None:
+        """Set a monotonic stop deadline for backends that affect live traffic."""
+
+    @property
+    def timed_out(self) -> bool:
+        return False
+
     def describe(self) -> str:
         return self.description or self.__class__.__name__

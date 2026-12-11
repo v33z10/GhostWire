@@ -33,7 +33,7 @@ def _as_bool(value: Any, default: bool) -> bool:
 def _as_int(value: Any, default: int, minimum: int, maximum: int) -> int:
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return max(minimum, min(maximum, number))
 

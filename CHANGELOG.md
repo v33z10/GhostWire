@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.4
+
+- Uninstall removes GhostWire's installed files and shortcuts while preserving settings, logs and other files in the installation folder. Removal failures are reported.
+- Setup no longer creates an elevated scheduled task. Reinstalling into the same folder removes the legacy task. Setup restores the previous installation files if replacement fails.
+- Updates require the expected file size, SHA-256 digest and a valid Authenticode signature from the same signing certificate. A rejected update leaves the installed executable intact. Use a trusted setup to update unsigned builds or change certificates.
+- The network session stops when its process or sockets disappear. Auto-stop runs independently of the window, and a failed stop keeps the current session status instead of reporting success.
+- Added the missing `psutil` dependency for process detection. Configuration files with invalid encoding recover to defaults, as do non-finite numeric settings.
+
+### Русский
+
+- Деинсталлятор удаляет файлы GhostWire и его ярлыки. Настройки, журналы и посторонние файлы сохраняются. Ошибки удаления отображаются.
+- Установщик убирает старую задачу запуска с повышенными правами при переустановке в ту же папку. Если замена файлов прерывается из-за ошибки, установщик восстанавливает прежние файлы.
+- Модуль обновления проверяет размер, SHA-256 и подпись Authenticode. Сертификат подписи должен совпасть с сертификатом установленной версии. При ошибке проверки прежний EXE сохраняется. Для неподписанных сборок и смены сертификата используется доверенный установщик.
+- Сетевая сессия завершается при исчезновении процесса или его сокетов. Таймер остановки работает независимо от окна. Если остановка не удалась, программа сохраняет текущий статус сессии и сообщает об ошибке.
+- Добавлена зависимость `psutil` для поиска процессов. При ошибке кодировки файла настроек восстанавливаются значения по умолчанию. Неконечные числа в настройках также заменяются значениями по умолчанию.
+
 ## 1.5.3
 
 - Stop the traffic filter as soon as its packet queue is idle, while forwarding packets already queued for reinjection. The stop path now has a short bounded drain instead of an unconditional wait.

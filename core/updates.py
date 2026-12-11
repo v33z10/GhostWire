@@ -15,14 +15,12 @@ from pathlib import Path
 from typing import Callable
 
 from config.paths import state_dir
+from .platform import is_admin
+from .update_trust import UpdateError, expected_sha256, verify_publisher
 
 API_LATEST = "https://api.github.com/repos/v33z10/GhostWire/releases/latest"
 USER_AGENT = "GhostWire-updater"
-_VERSION_RE = re.compile(r"(\d+)")
-
-
-class UpdateError(RuntimeError):
-    """A human-readable update failure."""
+_VERSION_RE = re.compile(r"[vV]?(\d+(?:\.\d+){0,3})", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -39,8 +37,8 @@ class UpdateInfo:
 def parse_version(value: str | None) -> tuple[int, ...]:
     if not value:
         return ()
-    numbers = [int(part) for part in _VERSION_RE.findall(value)[:4]]
-    return tuple(numbers)
+    match = _VERSION_RE.fullmatch(value.strip())
+    return tuple(map(int, match[1].split("."))) if match else ()
 
 
 def is_newer(latest: str, current: str) -> bool:
@@ -59,19 +57,10 @@ def update_dir() -> Path:
 def select_asset(assets: list[dict], version: str) -> dict | None:
     """Pick the portable GhostWire exe, never the setup or helper."""
     wanted = f"ghostwire-{version}.exe".lower()
-    candidates = []
     for asset in assets:
-        name = str(asset.get("name", ""))
-        low = name.lower()
-        if not low.endswith(".exe") or not low.startswith("ghostwire-"):
-            continue
-        if "setup" in low or "helper" in low or "uninstall" in low:
-            continue
-        candidates.append(asset)
-    for asset in candidates:
         if str(asset.get("name", "")).lower() == wanted:
             return asset
-    return candidates[0] if candidates else None
+    return None
 
 
 def _request(url: str, timeout: float):
@@ -116,6 +105,9 @@ def download_update(
     progress: Callable[[int], None] | None = None,
 ) -> Path:
     """Download and verify the release exe; returns the local path."""
+    expected = expected_sha256(info.digest)
+    if info.size <= 0:
+        raise UpdateError("The release does not provide a valid file size.")
     target_dir = Path(directory) if directory else update_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(info.name).name) or "GhostWire-update.exe"
@@ -125,20 +117,24 @@ def download_update(
 
     try:
         with _request(info.url, timeout) as response, partial.open("wb") as stream:
-            total = int(response.headers.get("Content-Length") or info.size or 0)
+            content_length = response.headers.get("Content-Length")
+            if content_length is not None and content_length != str(info.size):
+                raise UpdateError("The update size differs from the release metadata.")
             received = 0
             while True:
                 chunk = response.read(1024 * 1024)
                 if not chunk:
                     break
+                received += len(chunk)
+                if received > info.size:
+                    raise UpdateError("The update exceeded its expected size.")
                 stream.write(chunk)
                 digest.update(chunk)
-                received += len(chunk)
-                if progress and total:
-                    progress(min(99, int(received * 100 / total)))
-        expected = info.digest.split("sha256:", 1)[-1].strip().lower() if info.digest else ""
-        actual = digest.hexdigest()
-        if expected and expected != actual:
+                if progress:
+                    progress(min(99, received * 100 // info.size))
+        if received != info.size:
+            raise UpdateError("The update download ended early.")
+        if digest.hexdigest() != expected:
             raise UpdateError("downloaded file failed SHA-256 verification")
         os.replace(partial, target)
         if progress:
@@ -157,18 +153,22 @@ def helper_path() -> Path | None:
     return candidate if candidate.is_file() else None
 
 
-def launch_helper(source: Path, restart: bool = False) -> bool:
+def launch_helper(source: Path, info: UpdateInfo, restart: bool = False) -> None:
     """Start the helper that waits for this process and replaces the exe."""
     helper = helper_path()
     if helper is None or not getattr(sys, "frozen", False):
-        return False
+        raise UpdateError("The installed update helper could not be found.")
+    if is_admin():
+        raise UpdateError("Open GhostWire with standard privileges to apply the update.")
     args = [
         str(helper),
-        "--update",
-        "--target",
-        str(Path(sys.executable)),
+        "--apply-verified-update",
         "--source",
         str(source),
+        "--digest",
+        info.digest,
+        "--size",
+        str(info.size),
         "--pid",
         str(os.getpid()),
     ]
@@ -180,6 +180,5 @@ def launch_helper(source: Path, restart: bool = False) -> bool:
             close_fds=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        return True
-    except OSError:
-        return False
+    except OSError as exc:
+        raise UpdateError("Could not start the installed update helper.") from exc

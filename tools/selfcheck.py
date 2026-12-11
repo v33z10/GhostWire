@@ -4,6 +4,7 @@ Usage::
 
     python tools/selfcheck.py          # core checks only
     python tools/selfcheck.py --ui     # core + window/dialog smoke test
+    python tools/selfcheck.py --driver # also check the installed WinDivert driver
 
 Exit code is 0 when every check passes.
 """
@@ -842,6 +843,7 @@ def test_ui() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--ui", action="store_true", help="also run the window smoke test")
+    parser.add_argument("--driver", action="store_true", help="also open a native WinDivert handle")
     args = parser.parse_args()
 
     test_settings()
@@ -854,7 +856,8 @@ def main() -> int:
     test_udp_table()
     test_process_module()
     test_process_loop()
-    test_real_driver()
+    if args.driver:
+        test_real_driver()
     test_no_emoji()
     if args.ui:
         test_ui()

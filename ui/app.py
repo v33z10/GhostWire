@@ -52,7 +52,7 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.5.3"
+    VERSION = "1.5.4"
 
     def __init__(self) -> None:
         self._config = ConfigManager()
@@ -511,8 +511,10 @@ class GhostWireApp(ctk.CTk):
         key = "null" if key == "null" else "process"
         if key == self.settings.network_module:
             return
+        if not self._rebuild_network(create_network_module(key, self.settings.process_names())):
+            self._refresh_views()
+            return
         self.settings.network_module = key
-        self._rebuild_network()
         self._save()
         self._refresh_views()
 
@@ -524,8 +526,10 @@ class GhostWireApp(ctk.CTk):
             return
         if value == self.settings.network_process:
             return
+        if not self._rebuild_network(create_network_module(self.settings.network_module, value)):
+            self._refresh_views()
+            return
         self.settings.network_process = value
-        self._rebuild_network()
         self._save()
         self._refresh_views()
         self.show_toast(self.ui.t("settings.saved"), "success")
@@ -537,13 +541,13 @@ class GhostWireApp(ctk.CTk):
             )
         )
 
-    def _rebuild_network(self) -> None:
-        if self.controller.is_active:
-            self.controller.stop("module_change")
-        self.controller.replace_network(self._make_network())
+    def _rebuild_network(self, network) -> bool:
+        if not self.controller.replace_network(network):
+            return False
         self._probe_at = 0.0
         self._probe_pids = set()
         self._probe_ports = set()
+        return True
 
     def is_elevated(self) -> bool:
         return is_admin()
@@ -616,7 +620,8 @@ class GhostWireApp(ctk.CTk):
         manifest = install_manifest()
         if manifest.is_file():
             try:
-                if json.loads(manifest.read_text(encoding="utf-8")).get("always_admin") is False:
+                install_info = json.loads(manifest.read_text(encoding="utf-8"))
+                if isinstance(install_info, dict) and install_info.get("always_admin") is False:
                     return
             except (OSError, ValueError):
                 pass
@@ -931,6 +936,7 @@ class GhostWireApp(ctk.CTk):
             return
         LOG.info("update available: %s", info.version)
         self._update_info = info
+        self._update_path = None
         self._update_state = "available"
         self._refresh_views()
         if self.settings.auto_update:
@@ -953,6 +959,7 @@ class GhostWireApp(ctk.CTk):
     def _download_worker(self, info) -> None:  # noqa: ANN001
         try:
             path = updates.download_update(info, progress=self._update_progress)
+            updates.verify_publisher(Path(sys.executable), path)
         except Exception as exc:  # noqa: BLE001
             self.post(lambda error=str(exc): self._download_done(None, error))
             return
@@ -1037,11 +1044,13 @@ class GhostWireApp(ctk.CTk):
             self._apply_update(restart=True)
 
     def _apply_update(self, restart: bool) -> None:
-        if not getattr(sys, "frozen", False) or self._update_path is None:
+        if not getattr(sys, "frozen", False) or self._update_path is None or self._update_info is None:
             self.show_toast(self.ui.t("update.helper_missing"), "error")
             return
-        if not updates.launch_helper(self._update_path, restart=restart):
-            self.show_toast(self.ui.t("update.helper_missing"), "error")
+        try:
+            updates.launch_helper(self._update_path, self._update_info, restart=restart)
+        except updates.UpdateError as exc:
+            self.show_toast(self.ui.t("update.error", error=str(exc)), "error")
             return
         LOG.info("handing over to updater (restart=%s)", restart)
         self._updating = True
@@ -1059,9 +1068,13 @@ class GhostWireApp(ctk.CTk):
             if (
                 not self._updating
                 and self._update_path is not None
+                and self._update_info is not None
                 and self._update_state == "ready"
             ):
-                updates.launch_helper(self._update_path, restart=False)
+                try:
+                    updates.launch_helper(self._update_path, self._update_info, restart=False)
+                except updates.UpdateError as exc:
+                    LOG.warning("Update was not applied: %s", exc)
             if self.controller.is_active:
                 self.controller.stop("shutdown")
             self._hotkeys.stop()

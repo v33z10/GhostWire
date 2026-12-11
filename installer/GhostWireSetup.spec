@@ -7,7 +7,7 @@ PROJECT = Path(SPECPATH).parent
 
 a = Analysis(
     [str(PROJECT / "installer" / "installer.py")],
-    pathex=[str(PROJECT / "installer")],
+    pathex=[str(PROJECT), str(PROJECT / "installer")],
     binaries=[],
     datas=[
         (str(PROJECT / "dist" / "GhostWire.exe"), "payload"),

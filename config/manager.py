@@ -50,7 +50,7 @@ class ConfigManager:
         try:
             raw = self._path.read_text(encoding="utf-8")
             data = json.loads(raw)
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             self.last_error = str(exc)
             self._quarantine()
             return Settings()

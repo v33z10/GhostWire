@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Callable
 
 import customtkinter as ctk
 
+from core.network.base import NetworkError
 from core.network.udp_table import udp_process_summary
 from ui.dialogs.base import BaseDialog
 from ui.theme import SIZE_BODY, SIZE_SMALL
@@ -59,11 +60,16 @@ class ProcessPickerDialog(BaseDialog):
     def _populate(self) -> None:
         for child in self._list.winfo_children():
             child.destroy()
-        candidates = udp_process_summary()
+        message = self.ui.t("process.none")
+        try:
+            candidates = udp_process_summary()
+        except NetworkError as exc:
+            candidates = []
+            message = self.ui.t(f"error.code.{exc.code}", error=str(exc))
         if not candidates:
             ctk.CTkLabel(
                 self._list,
-                text=self.ui.t("process.none"),
+                text=message,
                 font=self.ui.theme.font(SIZE_SMALL),
                 text_color=self.ui.color("text_muted"),
                 anchor="w",

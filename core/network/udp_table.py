@@ -16,6 +16,8 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Iterable
 
+from .base import NetworkError
+
 __all__ = [
     "UdpEndpoint",
     "list_udp_endpoints",
@@ -141,8 +143,8 @@ def pids_for_processes(names: Iterable[str]) -> set[int]:
         return set()
     try:
         import psutil  # noqa: PLC0415 - optional at import time
-    except ImportError:  # pragma: no cover
-        return set()
+    except ImportError as exc:
+        raise NetworkError("Process discovery requires psutil.", code="dependency") from exc
 
     pids: set[int] = set()
     for process in psutil.process_iter(["pid", "name"]):
@@ -163,8 +165,8 @@ def udp_process_summary() -> list[dict]:
     """
     try:
         import psutil  # noqa: PLC0415
-    except ImportError:  # pragma: no cover
-        return []
+    except ImportError as exc:
+        raise NetworkError("Process discovery requires psutil.", code="dependency") from exc
 
     by_pid: dict[int, set[int]] = {}
     for endpoint in list_udp_endpoints():

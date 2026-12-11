@@ -11,12 +11,11 @@ How it works:
 
    * ``Freeze``   - inbound packets are dropped (the client stops receiving
      server updates, opponents freeze on screen).
-   * ``Teleport`` - outbound packets are dropped (the server stops receiving
-     your input, you appear frozen to everyone else).
+   * ``Teleport`` - packets are dropped in both directions.
 
 4. Packets up to the configured Keep-Alive payload size are always passed.
-5. A monitor thread refreshes the endpoint list; the handle is reopened only
-   when the game moves to a completely different set of ports.
+5. A monitor thread refreshes the endpoint list and releases the handle if
+   the target can no longer be identified.
 6. On deactivation the reader keeps forwarding briefly before the handle is
    closed, so queued packets are returned instead of discarded.
 
@@ -94,11 +93,12 @@ class ProcessUdpNetworkModule(NetworkModule):
         self._keepalive_size: int | None = None
         self._active = False
         self._stop = threading.Event()
-        self._restart = threading.Event()
         self._drain_until = 0.0
         self._handle: Any | None = None
         self._worker: threading.Thread | None = None
         self._monitor: threading.Thread | None = None
+        self._deadline_timer: threading.Timer | None = None
+        self._timed_out = False
         self._pids: set[int] = set()
         self._ports: set[int] = set()
         self._packets_seen = 0
@@ -173,11 +173,16 @@ class ProcessUdpNetworkModule(NetworkModule):
     # ------------------------------------------------------------- lifecycle
     def activate(self, mode: Mode) -> None:
         with self._lock:
-            if self._active:
+            if self._active and not self._stop.is_set():
                 self._mode = mode
                 return
+            if self._handle is not None or any(
+                thread is not None and thread.is_alive() for thread in (self._worker, self._monitor)
+            ):
+                raise NetworkError("The previous network session is still stopping.", code="module")
             self._mode = mode
             self._last_error = None
+            self._timed_out = False
 
             if not is_windows():
                 raise NetworkError("Windows is required", code="platform")
@@ -220,8 +225,8 @@ class ProcessUdpNetworkModule(NetworkModule):
             self._packets_held = 0
             self._packets_seen = 0
             self._keepalive_passed = 0
+            self._size_counts = {}
             self._stop.clear()
-            self._restart.clear()
             self._active = True
             self._worker = threading.Thread(
                 target=self._run, name="ghostwire-packets", daemon=True
@@ -249,12 +254,12 @@ class ProcessUdpNetworkModule(NetworkModule):
                 and self._monitor is None
             ):
                 return
-            self._active = False
             # Stop the monitor immediately and let the packet worker reinject
             # anything already queued. It exits as soon as the queue is idle,
             # with a hard limit for a continuously busy connection.
             self._drain_until = time.monotonic() + _MAX_DRAIN_SECONDS
             self._stop.set()
+            self.set_deadline(None)
             worker = self._worker
             monitor = self._monitor
         started = time.monotonic()
@@ -264,20 +269,19 @@ class ProcessUdpNetworkModule(NetworkModule):
         # close only if the worker did not leave on its own.
         if worker is not None and worker.is_alive():
             with self._lock:
-                handle, self._handle = self._handle, None
-            if handle is not None:
-                self._close_handle(handle)
+                self._release_handle()
             if worker is not threading.current_thread():
                 worker.join(timeout=1.0)
         if monitor is not None and monitor is not threading.current_thread():
             monitor.join(timeout=0.25)
         with self._lock:
-            handle, self._handle = self._handle, None
+            self._release_handle()
+            self._active = False
             self._drain_until = 0.0
-            self._worker = None
-            self._monitor = None
-        if handle is not None:
-            self._close_handle(handle)
+            if worker is not None and not worker.is_alive():
+                self._worker = None
+            if monitor is not None and not monitor.is_alive():
+                self._monitor = None
         LOG.info(
             "process module deactivated (%d packets held, keep-alive <= %s passed %d, top payload sizes %s)",
             self._packets_held,
@@ -297,6 +301,50 @@ class ProcessUdpNetworkModule(NetworkModule):
     @property
     def is_active(self) -> bool:
         return self._active
+
+    @property
+    def timed_out(self) -> bool:
+        return self._timed_out
+
+    def set_deadline(self, deadline: float | None) -> None:
+        with self._lock:
+            if self._deadline_timer is not None:
+                self._deadline_timer.cancel()
+                self._deadline_timer = None
+            if deadline is not None and self._active and not self._stop.is_set():
+                timer = threading.Timer(max(0.0, deadline - time.monotonic()), self._expire)
+                timer.daemon = True
+                self._deadline_timer = timer
+                timer.start()
+
+    def _expire(self) -> None:
+        with self._lock:
+            if threading.current_thread() is self._deadline_timer and not self._stop.is_set():
+                self._timed_out = True
+                self._interrupt()
+
+    def _release_handle(self) -> None:
+        if self._handle is None:
+            return
+        try:
+            self._handle.close()
+        except Exception as exc:
+            if getattr(self._handle, "is_open", None) is not False:
+                raise NetworkError(f"Could not release the network handle: {exc}", code="driver") from exc
+        self._handle = None
+
+    def _interrupt(self, error: str | None = None) -> None:
+        """Release traffic immediately when the session can no longer continue safely."""
+        self._last_error = error
+        self._drain_until = 0.0
+        self._stop.set()
+        self.set_deadline(None)
+        try:
+            self._release_handle()
+        except NetworkError as exc:
+            self._last_error = str(exc)
+            LOG.error("%s", exc)
+        self._active = self._handle is not None
 
     # ----------------------------------------------------------- packet loop
     def _open_handle(self) -> Any | None:
@@ -331,6 +379,13 @@ class ProcessUdpNetworkModule(NetworkModule):
             return self._handle
 
     def _run(self) -> None:
+        try:
+            self._receive_loop()
+        finally:
+            with self._lock:
+                self._interrupt(self._last_error)
+
+    def _receive_loop(self) -> None:
         receive_failures = 0
         while True:
             if self._stop.is_set() and (
@@ -350,17 +405,14 @@ class ProcessUdpNetworkModule(NetworkModule):
             except Exception as exc:  # noqa: BLE001 - handle closed on purpose
                 with self._lock:
                     stopping = self._stop.is_set()
-                    restarting = self._restart.is_set()
                     if self._handle is handle:
-                        self._handle = None
-                self._close_handle(handle)
+                        try:
+                            self._release_handle()
+                        except NetworkError as close_error:
+                            self._last_error = str(close_error)
+                            break
                 if stopping:
                     break
-                if restarting:
-                    self._restart.clear()
-                    receive_failures = 0
-                    continue
-
                 receive_failures += 1
                 self._last_error = str(exc)
                 if receive_failures > _MAX_RECEIVE_RETRIES:
@@ -386,12 +438,6 @@ class ProcessUdpNetworkModule(NetworkModule):
                 self._last_error = None
             except Exception:  # noqa: BLE001 - never kill the worker
                 LOG.exception("packet handling failed")
-
-        self._active = False
-        with self._lock:
-            handle, self._handle = self._handle, None
-        if handle is not None:
-            self._close_handle(handle)
 
     @staticmethod
     def _receive(handle: Any) -> Any:
@@ -421,7 +467,7 @@ class ProcessUdpNetworkModule(NetworkModule):
         self._send(handle, packet)
 
     def _should_hold(self, packet: Any) -> bool:
-        if not self._active:
+        if not self._active or self._stop.is_set():
             return False
         inbound = bool(getattr(packet, "is_inbound", False))
         raw_port = getattr(packet, "dst_port", None) if inbound else getattr(packet, "src_port", None)
@@ -461,13 +507,6 @@ class ProcessUdpNetworkModule(NetworkModule):
             LOG.debug("failed to re-inject a packet", exc_info=True)
 
     @staticmethod
-    def _close_handle(handle: Any) -> None:
-        try:
-            handle.close()
-        except Exception:  # noqa: BLE001 - already closed
-            pass
-
-    @staticmethod
     def _ensure_open(handle: Any) -> None:
         """Open the handle when the installed pydivert defers it to ``open()``.
 
@@ -485,20 +524,12 @@ class ProcessUdpNetworkModule(NetworkModule):
             try:
                 pids, ports = self.probe()
             except Exception:  # noqa: BLE001 - table read must not kill the thread
-                LOG.debug("endpoint refresh failed", exc_info=True)
-                continue
+                LOG.warning("endpoint refresh failed", exc_info=True)
+                pids, ports = set(), set()
             with self._lock:
                 if self._stop.is_set():
                     break
-                if not pids:
-                    continue
-                changed = bool(ports) and self._ports.isdisjoint(ports)
-                self._pids = pids
-                if ports:
-                    self._ports = ports
-                if changed and ports:
-                    LOG.info("UDP endpoints moved: %s", sorted(ports))
-                    self._restart.set()
-                    handle = self._handle
-                    if handle is not None:
-                        self._close_handle(handle)
+                if not self._pids.issubset(pids) or not self._ports.issubset(ports):
+                    self._pids, self._ports = set(), set()
+                    self._interrupt("Lost the selected process or its UDP sockets.")
+                    break

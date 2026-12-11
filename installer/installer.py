@@ -1,17 +1,9 @@
-"""GhostWire per-user installer.
-
-Dark rounded UI, per-user install, desktop/Start Menu shortcuts, optional
-no-UAC administrator mode via a Windows scheduled task, uninstall.exe and
-an entry in Apps & Features.
-
-Silent mode for tests/deployment:
-
-    GhostWire-Setup.exe --silent --dir C:\\Temp\\GhostWire --no-desktop --no-startmenu --no-admin --no-registry --no-launch
-"""
+"""GhostWire per-user Windows installer."""
 
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import shutil
 import subprocess
@@ -19,15 +11,31 @@ import sys
 import tempfile
 import time
 import winreg
+from contextlib import ExitStack
 from pathlib import Path
 
-from version import VERSION
+from core.install_files import (
+    APP_EXE,
+    HELPER_EXE,
+    INSTALL_FILES,
+    MANIFEST,
+    UNINSTALL_EXE,
+    UNINSTALL_KEY,
+    check_file,
+    install_directory,
+    installed_manifest,
+    launch_uninstall_cleanup,
+    owns_shortcut,
+)
+from core.windows_tools import ps_literal, remove_legacy_task, run_powershell
+
+if __package__:
+    from .version import VERSION
+else:
+    from version import VERSION
 
 APP_NAME = "GhostWire"
-TASK_NAME = "GhostWire"
 PUBLISHER = "v33z10"
-UNINSTALL_KEY = rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_NAME}"
-CREATE_NO_WINDOW = 0x08000000
 
 BASE = Path(__file__).resolve().parent
 PROJECT = BASE.parent
@@ -101,221 +109,147 @@ def start_menu_dir() -> Path:
     return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
 
 
-def close_running_app() -> None:
-    for image in ("GhostWire.exe",):
-        try:
-            subprocess.run(
-                ["taskkill", "/F", "/IM", image],
-                capture_output=True,
-                creationflags=CREATE_NO_WINDOW,
-                check=False,
-            )
-        except OSError:
-            pass
-
-
-# ------------------------------------------------------------------- shortcuts
-def create_shortcut(
-    link: Path,
-    target: Path,
-    workdir: Path,
-    *,
-    arguments: str = "",
-    icon: Path | None = None,
-    admin_flag: bool = False,
-) -> None:
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.unlink(missing_ok=True)
-    icon_path = icon or target
-    script = f"""$ErrorActionPreference = 'Stop'
-$ws = New-Object -ComObject WScript.Shell
-$shortcut = $ws.CreateShortcut('{str(link).replace("'", "''")}')
-$shortcut.TargetPath = '{str(target).replace("'", "''")}'
-$shortcut.Arguments = '{arguments.replace("'", "''")}'
-$shortcut.WorkingDirectory = '{str(workdir).replace("'", "''")}'
-$shortcut.IconLocation = '{str(icon_path).replace("'", "''")},0'
+def create_shortcut(link: Path, target: Path) -> None:
+    run_powershell(f"""
+$shell = New-Object -ComObject WScript.Shell
+$shortcut = $shell.CreateShortcut({ps_literal(link)})
+$shortcut.TargetPath = {ps_literal(target)}
+$shortcut.WorkingDirectory = {ps_literal(target.parent)}
+$shortcut.IconLocation = {ps_literal(f"{target},0")}
 $shortcut.Description = 'GhostWire'
 $shortcut.Save()
-if (${'true' if admin_flag else 'false'}) {{
-    $bytes = [IO.File]::ReadAllBytes('{str(link).replace("'", "''")}')
-    if ($bytes.Length -gt 0x15) {{
-        $bytes[0x15] = $bytes[0x15] -bor 0x20
-        [IO.File]::WriteAllBytes('{str(link).replace("'", "''")}', $bytes)
-    }}
-}}
-"""
-    with tempfile.NamedTemporaryFile(
-        "w", suffix=".ps1", delete=False, encoding="utf-8-sig"
-    ) as handle:
-        handle.write(script)
-        script_path = handle.name
-    try:
-        result = subprocess.run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                script_path,
-            ],
-            capture_output=True,
-            creationflags=CREATE_NO_WINDOW,
-            check=False,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(result.stderr.decode("utf-8", "replace").strip())
-    finally:
-        Path(script_path).unlink(missing_ok=True)
-
-
-# ------------------------------------------------------------- administrator task
-def register_admin_task(app: Path, workdir: Path) -> None:
-    """Register a highest-privilege interactive task, then launch without UAC."""
-    script = f"""$ErrorActionPreference = 'Stop'
-$action = New-ScheduledTaskAction -Execute '{str(app).replace("'", "''")}' -WorkingDirectory '{str(workdir).replace("'", "''")}'
-$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $action -Principal $principal -Settings $settings -Force | Out-Null
-"""
-    with tempfile.NamedTemporaryFile(
-        "w", suffix=".ps1", delete=False, encoding="utf-8-sig"
-    ) as handle:
-        handle.write(script)
-        script_path = handle.name
-    try:
-        result = subprocess.run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                script_path,
-            ],
-            capture_output=True,
-            creationflags=CREATE_NO_WINDOW,
-            check=False,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(
-                "Could not create the administrator task: "
-                + result.stderr.decode("utf-8", "replace").strip()
-            )
-    finally:
-        Path(script_path).unlink(missing_ok=True)
-
-
-def delete_admin_task() -> None:
-    try:
-        subprocess.run(
-            ["schtasks", "/Delete", "/TN", TASK_NAME, "/F"],
-            capture_output=True,
-            creationflags=CREATE_NO_WINDOW,
-            check=False,
-        )
-    except OSError:
-        pass
+""")
 
 
 # -------------------------------------------------------------------- registry
-def write_uninstall_entry(install_dir: Path, target: Path, uninstaller: Path) -> None:
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as key:
-        winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, APP_NAME)
-        winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, VERSION)
-        winreg.SetValueEx(key, "Publisher", 0, winreg.REG_SZ, PUBLISHER)
-        winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, str(install_dir))
-        winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, str(target))
-        command = f'"{uninstaller}" --uninstall --dir "{install_dir}"'
-        winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, command)
-        winreg.SetValueEx(
-            key, "QuietUninstallString", 0, winreg.REG_SZ, command + " --silent"
-        )
-        winreg.SetValueEx(key, "NoModify", 0, winreg.REG_DWORD, 1)
-        winreg.SetValueEx(key, "NoRepair", 0, winreg.REG_DWORD, 1)
+def write_uninstall_entry(directory: Path, rollback: ExitStack) -> None:
+    target, uninstaller = directory / APP_EXE, directory / UNINSTALL_EXE
+    command = subprocess.list2cmdline([str(uninstaller), "--uninstall", "--dir", str(directory)])
+    values = {
+        "DisplayName": APP_NAME,
+        "DisplayVersion": VERSION,
+        "Publisher": PUBLISHER,
+        "InstallLocation": str(directory),
+        "DisplayIcon": str(target),
+        "UninstallString": command,
+        "QuietUninstallString": command + " --silent",
+        "NoModify": 1,
+        "NoRepair": 1,
+    }
+    registry = winreg.HKEY_CURRENT_USER
+    try:
+        key = winreg.OpenKey(registry, UNINSTALL_KEY, access=winreg.KEY_READ | winreg.KEY_WRITE)
+    except FileNotFoundError:
+        key = winreg.CreateKey(registry, UNINSTALL_KEY)
+        rollback.callback(winreg.DeleteKey, registry, UNINSTALL_KEY)
+    else:
+        with key:
+            owner, _ = winreg.QueryValueEx(key, "InstallLocation")
+            if Path(owner) != directory:
+                raise ValueError(f"GhostWire is registered in another folder: {owner}")
+        key = winreg.OpenKey(registry, UNINSTALL_KEY, access=winreg.KEY_READ | winreg.KEY_WRITE)
+    with key:
+        for name, value in values.items():
+            try:
+                previous = winreg.QueryValueEx(key, name)
+            except FileNotFoundError:
+                previous = None
+            value_type = winreg.REG_SZ if isinstance(value, str) else winreg.REG_DWORD
+            winreg.SetValueEx(key, name, 0, value_type, value)
+            rollback.callback(restore_registry_value, name, previous)
 
 
-# ---------------------------------------------------------------------- install
+def restore_registry_value(name: str, previous: tuple | None) -> None:
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY, access=winreg.KEY_SET_VALUE) as key:
+        if previous is None:
+            winreg.DeleteValue(key, name)
+        else:
+            value, value_type = previous
+            winreg.SetValueEx(key, name, 0, value_type, value)
+
+
+def replace_install_file(
+    target: Path, staged: Path | None, staging: Path, rollback: ExitStack
+) -> None:
+    exists = check_file(target)
+    backup = staging / f"{target.name}.backup"
+    if exists:
+        shutil.copy2(target, backup)
+    if staged is None:
+        if exists:
+            target.unlink()
+    else:
+        os.replace(staged, target)
+    if exists:
+        rollback.callback(os.replace, backup, target)
+    elif staged is not None:
+        rollback.callback(target.unlink, missing_ok=True)
+
+
 def install(
     install_dir: Path,
     *,
     desktop: bool,
     start_menu: bool,
-    admin_mode: bool,
     launch: bool,
     registry: bool = True,
 ) -> None:
     payload = payload_dir()
-    app_source = payload / "GhostWire.exe"
-    helper_source = payload / "GhostWireHelper.exe"
+    app_source, helper_source = payload / APP_EXE, payload / HELPER_EXE
     if not app_source.is_file() or not helper_source.is_file():
         raise RuntimeError("Installer payload is incomplete.")
-    if admin_mode and not is_admin():
-        raise RuntimeError("Administrator permissions are required for this option.")
 
-    install_dir = install_dir.expanduser().resolve()
-    install_dir.mkdir(parents=True, exist_ok=True)
-    close_running_app()
+    directory = install_directory(install_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    file_exists = [check_file(directory / name) for name in INSTALL_FILES]
+    if any(file_exists) and not installed_manifest(directory):
+        raise ValueError("This folder contains files with GhostWire's installer filenames. Choose an empty folder or the existing GhostWire installation.")
 
-    target = install_dir / "GhostWire.exe"
-    helper = install_dir / "GhostWireHelper.exe"
-    uninstaller = install_dir / "uninstall.exe"
-    shutil.copy2(app_source, target)
-    shutil.copy2(helper_source, helper)
-    shutil.copy2(helper_source, uninstaller)
+    target = directory / APP_EXE
+    shortcuts = ((desktop_dir(), desktop), (start_menu_dir(), start_menu))
+    with ExitStack() as temporary, ExitStack() as rollback:
+        stage = Path(temporary.enter_context(tempfile.TemporaryDirectory(prefix=".ghostwire-setup-", dir=directory)))
+        for source, name in ((app_source, APP_EXE), (helper_source, HELPER_EXE), (helper_source, UNINSTALL_EXE)):
+            shutil.copy2(source, stage / name)
+        manifest = {"product": APP_NAME, "version": VERSION, "always_admin": False, "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        (stage / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
-    if admin_mode:
-        register_admin_task(target, install_dir)
-    else:
-        delete_admin_task()
+        shortcut_changes = {}
+        for folder, enabled in shortcuts:
+            link = folder / f"{APP_NAME}.lnk"
+            if check_file(link):
+                if not owns_shortcut(link, directory):
+                    if enabled:
+                        raise ValueError(f"Another shortcut already uses {link}.")
+                    continue
+            elif not enabled:
+                continue
+            if link in shortcut_changes:
+                raise ValueError("The Desktop and Start Menu shortcut locations are the same.")
+            folder.mkdir(parents=True, exist_ok=True)
+            link_stage = Path(temporary.enter_context(
+                tempfile.TemporaryDirectory(prefix=".ghostwire-setup-", dir=folder)
+            ))
+            staged = link_stage / link.name if enabled else None
+            if staged is not None:
+                create_shortcut(staged, target)
+            shortcut_changes[link] = (staged, link_stage)
 
-    (install_dir / "install.json").write_text(
-        (
-            "{\n"
-            f'  "version": "{VERSION}",\n'
-            f'  "always_admin": {str(admin_mode).lower()},\n'
-            f'  "installed_at": "{time.strftime("%Y-%m-%dT%H:%M:%S")}"\n'
-            "}\n"
-        ),
-        encoding="utf-8",
-    )
+        # Remove the old elevated entry before replacing any executables it can launch.
+        remove_legacy_task(target)
+        for name in INSTALL_FILES:
+            replace_install_file(directory / name, stage / name, stage, rollback)
+        for link, (staged, link_stage) in shortcut_changes.items():
+            replace_install_file(link, staged, link_stage, rollback)
+        if registry:
+            write_uninstall_entry(directory, rollback)
+        rollback.pop_all()
 
-    shortcut_target = helper if admin_mode else target
-    shortcut_args = f'--launch --task {TASK_NAME} --target "{target}"' if admin_mode else ""
-    if desktop:
-        create_shortcut(
-            desktop_dir() / f"{APP_NAME}.lnk",
-            shortcut_target,
-            install_dir,
-            arguments=shortcut_args,
-            icon=target,
-        )
-    else:
-        (desktop_dir() / f"{APP_NAME}.lnk").unlink(missing_ok=True)
-    if start_menu:
-        create_shortcut(
-            start_menu_dir() / f"{APP_NAME}.lnk",
-            shortcut_target,
-            install_dir,
-            arguments=shortcut_args,
-            icon=target,
-        )
-    else:
-        (start_menu_dir() / f"{APP_NAME}.lnk").unlink(missing_ok=True)
-
-    if registry:
-        write_uninstall_entry(install_dir, target, uninstaller)
-
-    if launch:
-        if admin_mode:
-            subprocess.Popen(
-                [str(helper), "--launch", "--task", TASK_NAME, "--target", str(target)],
-                cwd=str(install_dir),
-                close_fds=True,
-            )
-        else:
-            subprocess.Popen([str(target)], cwd=str(install_dir), close_fds=True)
+    if launch and not is_admin():
+        try:
+            subprocess.Popen([str(target)], cwd=directory, close_fds=True)
+        except OSError as exc:
+            raise OSError(f"GhostWire was installed, but could not start: {exc}") from exc
 
 
 # ------------------------------------------------------------------------- CLI
@@ -323,11 +257,9 @@ def parse_args(argv: list[str]) -> dict:
     options = {
         "silent": False,
         "auto_install": False,
-        "elevated": False,
         "dir": default_install_dir(),
         "desktop": True,
         "startmenu": True,
-        "admin": True,
         "launch": True,
         "registry": True,
     }
@@ -338,9 +270,6 @@ def parse_args(argv: list[str]) -> dict:
             options["silent"] = True
         elif arg == "--auto-install":
             options["auto_install"] = True
-        elif arg == "--elevated-admin":
-            options["elevated"] = True
-            options["admin"] = True
         elif arg == "--dir" and index + 1 < len(argv):
             options["dir"] = Path(argv[index + 1])
             index += 1
@@ -348,8 +277,6 @@ def parse_args(argv: list[str]) -> dict:
             options["desktop"] = False
         elif arg == "--no-startmenu":
             options["startmenu"] = False
-        elif arg == "--no-admin":
-            options["admin"] = False
         elif arg == "--no-launch":
             options["launch"] = False
         elif arg == "--no-registry":
@@ -360,15 +287,10 @@ def parse_args(argv: list[str]) -> dict:
 
 def silent_main(options: dict) -> int:
     try:
-        if options["admin"] and not is_admin():
-            raise RuntimeError(
-                "Administrator mode requires running the setup as administrator."
-            )
         install(
             options["dir"],
             desktop=options["desktop"],
             start_menu=options["startmenu"],
-            admin_mode=options["admin"],
             launch=options["launch"],
             registry=options["registry"],
         )
@@ -393,8 +315,6 @@ def gui_main(options: dict) -> int:
             "options": "Installation options",
             "desktop": "Create a desktop shortcut",
             "startmenu": "Create a Start Menu shortcut",
-            "admin": "Always run as administrator (no UAC at launch)",
-            "admin_hint": "Windows asks for one confirmation during setup. After that the shortcut starts elevated without prompts.",
             "launch": "Launch GhostWire after installation",
             "taskbar": "Windows does not allow apps to pin themselves. After installation: Start Menu → right-click GhostWire → Pin to taskbar.",
             "install": "Install",
@@ -403,8 +323,6 @@ def gui_main(options: dict) -> int:
             "done": "Installed successfully.",
             "not_installed": "GhostWire is not installed in this folder.",
             "confirm_remove": "Remove GhostWire, its shortcuts and settings?",
-            "admin_title": "Administrator mode",
-            "admin_cancelled": "Administrator permission was declined. Uncheck the option or run the setup as administrator.",
             "failed": "Install failed",
         },
         "ru": {
@@ -414,8 +332,6 @@ def gui_main(options: dict) -> int:
             "options": "Параметры установки",
             "desktop": "Создать ярлык на рабочем столе",
             "startmenu": "Создать ярлык в меню Пуск",
-            "admin": "Всегда запускать от администратора (без UAC при запуске)",
-            "admin_hint": "Windows попросит одно подтверждение при установке. Дальше ярлык запускает программу с правами администратора без запросов.",
             "launch": "Запустить GhostWire после установки",
             "taskbar": "Windows не разрешает программам закреплять себя. После установки: Пуск → ПКМ по GhostWire → Закрепить на панели задач.",
             "install": "Установить",
@@ -423,9 +339,7 @@ def gui_main(options: dict) -> int:
             "installing": "Установка...",
             "done": "Установлено.",
             "not_installed": "GhostWire не установлен в этой папке.",
-            "confirm_remove": "Удалить GhostWire, ярлыки и настройки?",
-            "admin_title": "Режим администратора",
-            "admin_cancelled": "Запрос прав отменён. Снимите галочку или запустите установщик от администратора.",
+            "confirm_remove": "Удалить GhostWire и его ярлыки? Настройки будут сохранены.",
             "failed": "Ошибка установки",
         },
     }[language]
@@ -540,8 +454,7 @@ def gui_main(options: dict) -> int:
 
     desktop_var = ctk.BooleanVar(value=options["desktop"])
     start_var = ctk.BooleanVar(value=options["startmenu"])
-    admin_var = ctk.BooleanVar(value=options["admin"])
-    launch_var = ctk.BooleanVar(value=options["launch"])
+    launch_var = ctk.BooleanVar(value=options["launch"] and not is_admin())
 
     def checkbox(text: str, variable, color: str = TEXT):
         return ctk.CTkCheckBox(
@@ -563,17 +476,6 @@ def gui_main(options: dict) -> int:
 
     checkbox(strings["desktop"], desktop_var).pack(anchor="w", pady=2)
     checkbox(strings["startmenu"], start_var).pack(anchor="w", pady=2)
-    checkbox(strings["admin"], admin_var, ACCENT).pack(anchor="w", pady=2)
-    admin_hint = ctk.CTkLabel(
-        options_body,
-        text=strings["admin_hint"],
-        text_color=MUTED,
-        font=ctk.CTkFont(family="Segoe UI", size=9),
-        wraplength=470,
-        justify="left",
-        anchor="w",
-    )
-    admin_hint.pack(anchor="w", padx=(26, 0), pady=(0, 2))
     checkbox(strings["launch"], launch_var).pack(anchor="w", pady=2)
 
     taskbar = ctk.CTkLabel(
@@ -598,26 +500,6 @@ def gui_main(options: dict) -> int:
 
     buttons = ctk.CTkFrame(outer, fg_color="transparent")
     buttons.pack(fill="x", pady=(12, 0))
-
-    def relaunch_elevated() -> bool:
-        argv = [
-            sys.executable,
-            "--dir",
-            path_var.get(),
-            "--elevated-admin",
-            "--auto-install",
-        ]
-        if not desktop_var.get():
-            argv.append("--no-desktop")
-        if not start_var.get():
-            argv.append("--no-startmenu")
-        if not launch_var.get():
-            argv.append("--no-launch")
-        params = subprocess.list2cmdline(argv[1:])
-        result = ctypes.windll.shell32.ShellExecuteW(
-            None, "runas", sys.executable, params, None, 1
-        )
-        return int(result) > 32
 
     remove_button = ctk.CTkButton(
         buttons,
@@ -647,36 +529,26 @@ def gui_main(options: dict) -> int:
     install_button.pack(side="right")
 
     def do_remove() -> None:
-        install_dir = Path(path_var.get()).expanduser()
-        uninstaller = install_dir / "uninstall.exe"
-        if not uninstaller.is_file():
+        try:
+            if is_admin():
+                raise OSError("Open the setup with standard privileges to remove GhostWire.")
+            install_dir = install_directory(Path(path_var.get()))
+            valid = installed_manifest(install_dir)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(strings["failed"], str(exc), parent=root)
+            return
+        if not valid:
             messagebox.showinfo("GhostWire", strings["not_installed"], parent=root)
             return
         if not messagebox.askyesno("GhostWire", strings["confirm_remove"], parent=root):
             return
         try:
-            subprocess.Popen(
-                [str(uninstaller), "--uninstall", "--dir", str(install_dir)],
-                close_fds=True,
-            )
+            launch_uninstall_cleanup(payload_dir() / HELPER_EXE, install_dir, silent=False)
             root.destroy()
         except OSError as exc:
             messagebox.showerror(strings["failed"], str(exc), parent=root)
 
     def do_install() -> None:
-        if admin_var.get() and not is_admin():
-            if options["silent"]:
-                messagebox.showerror(
-                    strings["admin_title"], strings["admin_cancelled"], parent=root
-                )
-                return
-            if relaunch_elevated():
-                root.destroy()
-            else:
-                messagebox.showwarning(
-                    strings["admin_title"], strings["admin_cancelled"], parent=root
-                )
-            return
         install_button.configure(state="disabled")
         remove_button.configure(state="disabled")
         status.configure(text=strings["installing"], text_color=MUTED)
@@ -686,7 +558,6 @@ def gui_main(options: dict) -> int:
                 Path(path_var.get()),
                 desktop=desktop_var.get(),
                 start_menu=start_var.get(),
-                admin_mode=admin_var.get(),
                 launch=launch_var.get(),
                 registry=options["registry"],
             )

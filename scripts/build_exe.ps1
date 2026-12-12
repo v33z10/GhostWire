@@ -48,4 +48,4 @@ Copy-WithRetry "dist\GhostWire.exe" "dist\GhostWire-$appVersion.exe"
 $size = [math]::Round((Get-Item "dist\GhostWire-$appVersion.exe").Length / 1MB, 1)
 Write-Host "Done: dist\GhostWire-$appVersion.exe ($size MB)"
 Write-Host "Fallback: $noTempZip"
-Write-Host "config.json is created next to the executable on first run."
+Write-Host 'config.json is created in %APPDATA%\GhostWire on first run.'

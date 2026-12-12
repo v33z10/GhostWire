@@ -2,6 +2,8 @@
 
 ## 1.5.4
 
+- Setup and the installed app can run when Windows blocks PyInstaller's temporary extraction. Setup probes for a writable installation location, rejects invalid command-line arguments and records failures in `logs/setup.log`.
+- Setup fixes first-time registration in Windows Settings. If Windows blocks registration or a shortcut, Setup reports it and finishes installing with `uninstall.exe` in the app folder.
 - Uninstall removes GhostWire's installed files and shortcuts while preserving settings, logs and other files in the installation folder. Removal failures are reported.
 - Setup no longer creates an elevated scheduled task. Reinstalling into the same folder removes the legacy task. Setup restores the previous installation files if replacement fails.
 - Updates require the expected file size, SHA-256 digest and a valid Authenticode signature from the same signing certificate. A rejected update leaves the installed executable intact. Use a trusted setup to update unsigned builds or change certificates.
@@ -10,6 +12,8 @@
 
 ### Русский
 
+- Установщик и установленное приложение запускаются, когда Windows блокирует временную распаковку PyInstaller. Установщик ищет доступную для записи папку, отклоняет ошибочные аргументы и записывает сбои в `logs/setup.log`.
+- Исправлена регистрация программы в параметрах Windows при первой установке. Если Windows запрещает регистрацию или создание ярлыка, установщик сообщает об этом и оставляет `uninstall.exe` в папке приложения.
 - Деинсталлятор удаляет файлы GhostWire и его ярлыки. Настройки, журналы и посторонние файлы сохраняются. Ошибки удаления отображаются.
 - Установщик убирает старую задачу запуска с повышенными правами при переустановке в ту же папку. Если замена файлов прерывается из-за ошибки, установщик восстанавливает прежние файлы.
 - Модуль обновления проверяет размер, SHA-256 и подпись Authenticode. Сертификат подписи должен совпасть с сертификатом установленной версии. При ошибке проверки прежний EXE сохраняется. Для неподписанных сборок и смены сертификата используется доверенный установщик.

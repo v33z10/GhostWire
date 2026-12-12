@@ -149,7 +149,7 @@ def helper_path() -> Path | None:
     if getattr(sys, "frozen", False):
         candidate = Path(sys.executable).with_name("GhostWireHelper.exe")
     else:
-        candidate = Path(__file__).resolve().parent.parent / "dist" / "GhostWireHelper.exe"
+        candidate = Path(__file__).resolve().parent.parent / "dist" / "GhostWireHelper" / "GhostWireHelper.exe"
     return candidate if candidate.is_file() else None
 
 

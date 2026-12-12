@@ -9,10 +9,12 @@ Output:
 """
 
 from pathlib import Path
+from runpy import run_path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 PROJECT = Path(SPECPATH)
+VERSION = run_path(str(PROJECT / "installer" / "version.py"))["VERSION"]
 
 datas = [
     (str(PROJECT / "assets"), "assets"),
@@ -64,5 +66,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="GhostWire-1.5.4-NoTemp",
+    name=f"GhostWire-{VERSION}-NoTemp",
 )

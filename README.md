@@ -69,10 +69,11 @@ python -m pip install pyinstaller
 python -m PyInstaller --noconfirm --clean GhostWire.spec
 ```
 
-Or `powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1` to build the app, helper, installer and no-temp fallback. Results: `dist\GhostWire-<version>.exe`, `dist\GhostWire-Setup-<version>.exe` and `dist\GhostWire-NoTemp-<version>.zip`.
+Run `powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1` on 64-bit Windows to build the app, helper, installer and NoTemp bundle. Install the project requirements and PyInstaller first. The script uses the C# compiler included with .NET Framework and writes `dist\GhostWire-<version>.exe`, `dist\GhostWire-Setup-<version>.exe` and `dist\GhostWire-NoTemp-<version>.zip`.
 
 ## Troubleshooting
 - If the portable one-file build reports `Could not create temporary directory!`, download `GhostWire-NoTemp-*.zip` from Releases, extract it, and run `GhostWire.exe` with the `_internal` folder beside it.
+- Setup writes installation errors to `%APPDATA%\GhostWire\logs\setup.log`.
 
 - **Start opens the admin dialog** — confirm UAC or use **Restart as administrator**.
 - **No packets matched** — wrong process name or no match joined yet; use **Detect**, then wait for `... sockets`.
@@ -122,8 +123,9 @@ Keep-Alive считает длину UDP payload без заголовков. С
 powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 ```
 
-Результат: `dist\GhostWire-<версия>.exe` и `dist\GhostWire-Setup-<версия>.exe`.
+Результат: `dist\GhostWire-<версия>.exe`, `dist\GhostWire-Setup-<версия>.exe` и `dist\GhostWire-NoTemp-<версия>.zip`.
 
+- Ошибки установки записываются в `%APPDATA%\GhostWire\logs\setup.log`.
 - Нет прав — подтвердите UAC или нажмите **Перезапустить от админа**.
 - Нет пакетов — проверьте процесс через **Определить** и дождитесь матча.
 - Игра догоняет 1-5 с после стопа — сервер досылает отброшенное; держите удержание 3-10 с.

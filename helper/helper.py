@@ -17,19 +17,23 @@ from config.paths import state_dir
 from core.install_files import (
     APP_EXE,
     HELPER_EXE,
+    HELPER_RUNTIME,
     INSTALL_FILES,
     MANIFEST,
     UNINSTALL_EXE,
     UNINSTALL_KEY,
     check_file,
+    check_runtime,
     install_directory,
+    installation_lock,
     installed_manifest,
+    installed_runtimes,
     launch_uninstall_cleanup,
     owns_shortcut,
 )
 from core.platform import is_admin
 from core.update_trust import UpdateError, verify_publisher, verify_update_file
-from core.windows_tools import powershell_command, ps_literal, remove_legacy_task
+from core.windows_tools import ps_literal, remove_legacy_task, start_powershell
 
 APP_NAME = "GhostWire"
 CREATE_NO_WINDOW = 0x08000000
@@ -89,6 +93,7 @@ def replace_file(source: Path, target: Path, digest: str, size: int) -> None:
                 time.sleep(0.25)
 
 
+@installation_lock()
 def apply_update(options: argparse.Namespace) -> None:
     if is_admin():
         raise UpdateError("Open GhostWire with standard privileges to apply the update.")
@@ -140,15 +145,19 @@ def remove_registration(directory: Path) -> None:
         pass
 
 
-def remove_owned_files(directory: Path) -> None:
+@installation_lock()
+def remove_owned_files(directory: Path, *, allow_elevation: bool = True) -> None:
     if not installed_manifest(directory):
         raise ValueError(f"No GhostWire installation was found at {directory}.")
     for name in INSTALL_FILES:
         check_file(directory / name)
+    runtimes = [directory / name for name in installed_runtimes(directory) if check_runtime(directory / name)]
 
-    remove_legacy_task(directory / APP_EXE)
+    remove_legacy_task(directory / APP_EXE, allow_elevation=allow_elevation)
     for name in (APP_EXE, HELPER_EXE):
         (directory / name).unlink(missing_ok=True)
+    for runtime in runtimes:
+        shutil.rmtree(runtime)
     remove_registration(directory)
     (directory / UNINSTALL_EXE).unlink(missing_ok=True)
     (directory / MANIFEST).unlink()
@@ -158,12 +167,21 @@ def remove_owned_files(directory: Path) -> None:
 
 def schedule_self_delete(exe: Path) -> None:
     # The cleanup executable is locked until this process exits.
+    directory = install_directory(exe.parent)
+    runtime = directory / HELPER_RUNTIME
+    has_runtime = check_runtime(runtime)
     encoded_script = f"""
 $exe = {ps_literal(exe)}
-$folder = {ps_literal(exe.parent)}
+$folder = {ps_literal(directory)}
+$runtime = {ps_literal(runtime)}
 for ($i = 0; $i -lt 20; $i++) {{
     try {{
-        Remove-Item -LiteralPath $exe -Force -ErrorAction Stop
+        if (Test-Path -LiteralPath $exe) {{
+            Remove-Item -LiteralPath $exe -Force -ErrorAction Stop
+        }}
+        if (${str(has_runtime).lower()} -and (Test-Path -LiteralPath $runtime)) {{
+            Remove-Item -LiteralPath $runtime -Force -Recurse -ErrorAction Stop
+        }}
         if (@(Get-ChildItem -LiteralPath $folder -Force).Count -eq 0) {{
             Remove-Item -LiteralPath $folder
         }}
@@ -171,7 +189,7 @@ for ($i = 0; $i -lt 20; $i++) {{
     }} catch {{ Start-Sleep -Milliseconds 250 }}
 }}
 """
-    subprocess.Popen(powershell_command(encoded_script), creationflags=CREATE_NO_WINDOW, close_fds=True)
+    start_powershell(encoded_script, close_fds=True)
 
 
 def uninstall(options: argparse.Namespace) -> None:
@@ -189,7 +207,7 @@ def uninstall(options: argparse.Namespace) -> None:
     if options.cleanup:
         try:
             wait_for_pid(options.pid)
-            remove_owned_files(directory)
+            remove_owned_files(directory, allow_elevation=not options.silent)
             log(f"GhostWire removed from {directory}.")
         finally:
             schedule_self_delete(Path(sys.executable))

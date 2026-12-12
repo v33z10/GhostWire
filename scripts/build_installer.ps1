@@ -27,6 +27,10 @@ try {
     if ($appVersion -ne $installerVersion) {
         throw "Version mismatch: app=$appVersion installer=$installerVersion"
     }
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
+        throw "The 64-bit .NET Framework C# compiler is required to build Setup."
+    }
     Write-Host "Building GhostWire $appVersion"
 
     if (-not $SkipApp) {
@@ -44,17 +48,35 @@ try {
 
     python -m PyInstaller --noconfirm --clean helper\GhostWireHelper.spec
     if ($LASTEXITCODE -ne 0) { throw "Helper build failed with exit code $LASTEXITCODE" }
-    if (-not (Test-Path "dist\GhostWireHelper.exe")) { throw "dist\GhostWireHelper.exe is missing" }
+    if (-not (Test-Path "dist\GhostWireHelper\GhostWireHelper.exe")) {
+        throw "The GhostWireHelper bundle is missing"
+    }
 
     python -m PyInstaller --noconfirm --clean installer\GhostWireSetup.spec
     if ($LASTEXITCODE -ne 0) { throw "Setup build failed with exit code $LASTEXITCODE" }
-    if (-not (Test-Path "dist\GhostWire-Setup.exe")) { throw "dist\GhostWire-Setup.exe is missing" }
+    if (-not (Test-Path "dist\GhostWire-Setup\GhostWire-Setup.exe")) {
+        throw "The GhostWire-Setup bundle is missing"
+    }
 
-    Copy-WithRetry "dist\GhostWire-Setup.exe" "dist\GhostWire-Setup-$appVersion.exe"
+    $setupZip = "build\GhostWire-Setup-$appVersion.zip"
+    Compress-Archive -Path "dist\GhostWire-Setup\*" -DestinationPath $setupZip -Force
+    $launcherVersion = "build\SetupLauncherVersion.cs"
+    @(
+        'using System.Reflection;'
+        ('[assembly: AssemblyVersion("{0}.0")]' -f $appVersion)
+        ('[assembly: AssemblyFileVersion("{0}.0")]' -f $appVersion)
+        ('[assembly: AssemblyInformationalVersion("{0}")]' -f $appVersion)
+    ) | Set-Content -LiteralPath $launcherVersion -Encoding ascii
+    & $compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ `
+        /win32icon:assets\app.ico /reference:System.IO.Compression.dll `
+        /reference:System.IO.Compression.FileSystem.dll /reference:System.Windows.Forms.dll `
+        "/resource:$setupZip,GhostWire.Setup.zip" "/out:dist\GhostWire-Setup-$appVersion.exe" `
+        installer\SetupLauncher.cs $launcherVersion
+    if ($LASTEXITCODE -ne 0) { throw "Setup launcher build failed with exit code $LASTEXITCODE" }
     Copy-WithRetry "dist\GhostWire.exe" "dist\GhostWire-$appVersion.exe"
     Write-Host "App:     dist\GhostWire-$appVersion.exe"
     Write-Host "Setup:   dist\GhostWire-Setup-$appVersion.exe"
-    Write-Host "Helper:  dist\GhostWireHelper.exe"
+    Write-Host "Helper:  dist\GhostWireHelper\GhostWireHelper.exe"
     Write-Host "Fallback: $noTempZip"
 } finally {
     Pop-Location

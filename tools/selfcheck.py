@@ -840,6 +840,29 @@ def test_ui() -> None:
         os.environ.pop("GHOSTWIRE_NO_ELEVATE", None)
 
 
+def test_installer_ui() -> None:
+    from unittest.mock import patch
+
+    import customtkinter as ctk
+
+    from installer import installer
+
+    mainloop = ctk.CTk.mainloop
+
+    def inspect_window(root) -> None:
+        def verify() -> None:
+            check("installer window is visible", root.state() == "normal" and root.winfo_viewable())
+            for callback in root.tk.splitlist(root.tk.call("after", "info")):
+                root.after_cancel(callback)
+            root.destroy()
+
+        root.after(300, verify)
+        mainloop(root)
+
+    with patch.object(ctk.CTk, "mainloop", inspect_window):
+        installer.gui_main(installer.parse_args([]))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--ui", action="store_true", help="also run the window smoke test")
@@ -860,6 +883,8 @@ def main() -> int:
         test_real_driver()
     test_no_emoji()
     if args.ui:
+        if sys.platform == "win32":
+            test_installer_ui()
         test_ui()
 
     print(f"\n{PASSED} passed, {FAILED} failed")

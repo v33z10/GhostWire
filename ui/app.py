@@ -29,7 +29,7 @@ from hotkeys.listener import HotkeyEngine
 from hotkeys.model import canonical, ordered_tokens, parse_combo
 from locales import I18n, LOCALES_DIR
 from ui.dialogs import AdminDialog, HotkeyDialog, ProcessPickerDialog
-from ui.icons import IconManager
+from ui.icons import IconManager, set_window_icon
 from ui.theme import SIZE_SMALL, SIZE_TINY, Theme
 from ui.views import DashboardView, SettingsView
 from ui.widgets import IconButton, Toast, Ui, add_tooltip
@@ -134,12 +134,7 @@ class GhostWireApp(ctk.CTk):
         self.resizable(False, False)
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
-        icon_path = Path(__file__).resolve().parent.parent / "assets" / "app.ico"
-        if icon_path.is_file():
-            try:
-                self.iconbitmap(str(icon_path))
-            except Exception:  # pragma: no cover
-                LOG.debug("window icon could not be applied", exc_info=True)
+        set_window_icon(self)
 
     def _build_ui(self) -> None:
         self._build_header()
@@ -720,6 +715,8 @@ class GhostWireApp(ctk.CTk):
         self.wait_window(dialog)
 
     def _with_modal(self, opener: Callable[[], None]) -> None:
+        if self._modal_open:
+            return
         self._modal_open = True
         was_enabled = self.settings.hotkey_enabled
         self._hotkeys.set_enabled(False)

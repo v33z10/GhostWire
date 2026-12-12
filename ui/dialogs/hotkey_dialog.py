@@ -128,13 +128,6 @@ class HotkeyDialog(BaseDialog):
         self._render()
         self.fit_to_content()
         self._start_recorder()
-        self.after(120, self._focus)
-
-    def _focus(self) -> None:
-        try:
-            self.focus_force()
-        except Exception:
-            pass
 
     def _start_recorder(self) -> None:
         if not self._recorder.start():

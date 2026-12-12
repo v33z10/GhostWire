@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from tkinter import TclError
 
 import customtkinter as ctk
 from PIL import Image, ImageColor
@@ -17,6 +18,14 @@ LOG = logging.getLogger(__name__)
 __all__ = ["IconManager"]
 
 _SCALE = 3
+APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "app.ico"
+
+
+def set_window_icon(window: ctk.CTk | ctk.CTkToplevel) -> None:
+    try:
+        window.iconbitmap(str(APP_ICON))
+    except TclError:
+        LOG.debug("could not set GhostWire window icon", exc_info=True)
 
 
 class IconManager:

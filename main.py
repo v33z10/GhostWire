@@ -12,6 +12,7 @@ import logging
 import sys
 from logging.handlers import RotatingFileHandler
 from config.paths import log_dir, state_dir
+from core.windows_shell import set_process_app_id
 
 LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 
@@ -69,6 +70,11 @@ def _acquire_instance_lock():
 def main() -> int:
     _configure_logging()
     log = logging.getLogger("ghostwire")
+    if sys.platform == "win32":
+        try:
+            set_process_app_id()
+        except OSError:
+            log.warning("Windows taskbar identity could not be set", exc_info=True)
 
     instance = _acquire_instance_lock()
     if instance is None:

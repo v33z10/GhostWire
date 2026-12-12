@@ -827,6 +827,29 @@ def test_ui() -> None:
             dialog = AdminDialog(app, app)
             pump(6)
             check("admin dialog", dialog.winfo_exists())
+            if sys.platform == "win32":
+                import ctypes
+
+                user32 = ctypes.windll.user32
+                user32.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+                user32.GetWindow.restype = ctypes.c_void_p
+                user32.ShowWindowAsync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+                root_hwnd = int(app.frame(), 0)
+                dialog_hwnd = int(dialog.frame(), 0)
+                check("admin dialog belongs to the taskbar window", user32.GetWindow(dialog_hwnd, 4) == root_hwnd)
+                check("admin dialog uses the main app icon", dialog.iconbitmap() == app.iconbitmap())
+                check("admin dialog holds the grab while visible", app.grab_current() is dialog)
+                user32.ShowWindowAsync(root_hwnd, 6)  # SW_MINIMIZE
+                pump()
+                check("minimize hides the owned dialog", app.state() == "iconic" and not user32.IsWindowVisible(dialog_hwnd))
+                check("hidden admin dialog releases its grab", app.grab_current() is None)
+                user32.ShowWindowAsync(root_hwnd, 9)  # SW_RESTORE
+                pump()
+                dialog_hwnd = int(dialog.frame(), 0)  # Tk can recreate the dialog's native wrapper.
+                check("restore returns to the visible admin dialog", app.state() == "normal" and user32.IsWindowVisible(dialog_hwnd))
+                check("restored admin dialog is still owned", user32.GetWindow(dialog_hwnd, 4) == root_hwnd)
+                check("restored admin dialog has the grab again", app.grab_current() is dialog)
             dialog.close()
             pump(4)
 

@@ -2,6 +2,7 @@
 
 ## 1.5.4
 
+- The Windows taskbar uses GhostWire's icon and keeps dialogs attached to the main window when minimizing and restoring it.
 - Setup and the installed app can run when Windows blocks PyInstaller's temporary extraction. Setup probes for a writable installation location, rejects invalid command-line arguments and records failures in `logs/setup.log`.
 - Setup fixes first-time registration in Windows Settings. If Windows blocks registration or a shortcut, Setup reports it and finishes installing with `uninstall.exe` in the app folder.
 - Uninstall removes GhostWire's installed files and shortcuts while preserving settings, logs and other files in the installation folder. Removal failures are reported.
@@ -12,6 +13,7 @@
 
 ### Русский
 
+- В панели задач Windows отображается значок GhostWire. Диалоги сворачиваются и восстанавливаются вместе с главным окном.
 - Установщик и установленное приложение запускаются, когда Windows блокирует временную распаковку PyInstaller. Установщик ищет доступную для записи папку, отклоняет ошибочные аргументы и записывает сбои в `logs/setup.log`.
 - Исправлена регистрация программы в параметрах Windows при первой установке. Если Windows запрещает регистрацию или создание ярлыка, установщик сообщает об этом и оставляет `uninstall.exe` в папке приложения.
 - Деинсталлятор удаляет файлы GhostWire и его ярлыки. Настройки, журналы и посторонние файлы сохраняются. Ошибки удаления отображаются.

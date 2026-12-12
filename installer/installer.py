@@ -33,6 +33,7 @@ from core.install_files import (
     launch_uninstall_cleanup,
     owns_shortcut,
 )
+from core.windows_shell import set_shortcut_app_id
 from core.windows_tools import ps_literal, remove_legacy_task, run_powershell
 
 if __package__:
@@ -142,6 +143,10 @@ $shortcut.IconLocation = {ps_literal(f"{target},0")}
 $shortcut.Description = 'GhostWire'
 $shortcut.Save()
 """)
+    try:
+        set_shortcut_app_id(link)
+    except OSError as exc:
+        log_install_issue(f"Setup warning: could not set the taskbar identity on {link}: {exc}")
 
 
 # -------------------------------------------------------------------- registry

@@ -25,6 +25,7 @@ from core.models import Mode
 from core.network.base import NetworkError
 from core.network.null_module import NullNetworkModule
 from core.network.process_module import ProcessUdpNetworkModule
+from core.windows_shell import APP_USER_MODEL_ID
 from helper import helper
 from installer import installer
 
@@ -184,6 +185,18 @@ class InstallerTests(TemporaryFiles):
                 self.assertEqual(Path(location), self.installation)
         with self.assertRaises(FileNotFoundError):
             installer.winreg.OpenKey(registry, key_path)
+
+    def test_shortcut_uses_the_same_taskbar_identity_as_the_app(self):
+        target = self.installation / APP_EXE
+        target.write_bytes(b"fixture")
+        link = self.directory / "GhostWire.lnk"
+        installer.create_shortcut(link, target)
+        identity = windows_tools.run_powershell(f"""
+$shell = New-Object -ComObject Shell.Application
+$folder = $shell.NameSpace({windows_tools.ps_literal(link.parent)})
+$folder.ParseName({windows_tools.ps_literal(link.name)}).ExtendedProperty('System.AppUserModel.ID')
+""")
+        self.assertEqual(identity, APP_USER_MODEL_ID)
 
     def test_denied_registration_keeps_working_uninstall_executable(self):
         with patch.object(installer, "write_uninstall_entry", side_effect=PermissionError("registry blocked")):

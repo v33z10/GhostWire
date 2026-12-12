@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import ctypes
+import sys
+from tkinter import TclError
 from typing import TYPE_CHECKING
 
 import customtkinter as ctk
 
+from ui.icons import set_window_icon
 from ui.theme import SIZE_TITLE
 from ui.widgets import IconChip, Ui
 
@@ -16,6 +20,10 @@ __all__ = ["BaseDialog"]
 
 
 class BaseDialog(ctk.CTkToplevel):
+    # CustomTkinter's title-bar redraw withdraws and remaps the window.
+    # Map the dialog only after Tk has assigned it to the main window.
+    _deactivate_windows_window_header_manipulation = True
+
     def __init__(
         self,
         master,
@@ -25,6 +33,7 @@ class BaseDialog(ctk.CTkToplevel):
         height: int,
     ) -> None:
         super().__init__(master)
+        self.withdraw()
         self.app = app
         self.ui: Ui = app.ui
         self._width = width
@@ -34,11 +43,13 @@ class BaseDialog(ctk.CTkToplevel):
         self.title(title)
         self.resizable(False, False)
         self.transient(master)
+        set_window_icon(self)
         self.configure(fg_color=app.ui.color("surface"))
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Escape>", self._on_escape)
-        self.after(10, self._center)
-        self.after(90, self._grab)
+        self.bind("<Map>", self._on_map)
+        self.bind("<Unmap>", self._on_unmap)
+        self.after(0, self._show)
         self.grid_columnconfigure(0, weight=1)
 
     # ------------------------------------------------------------------ API
@@ -108,6 +119,19 @@ class BaseDialog(ctk.CTkToplevel):
             pass
 
     # -------------------------------------------------------------- internals
+    def _show(self) -> None:
+        if not self._closing:
+            self._center()
+            self.deiconify()
+
+    def _on_map(self, event) -> None:
+        if event.widget is self:
+            self.after_idle(self._grab)
+
+    def _on_unmap(self, event) -> None:
+        if event.widget is self and self.grab_current() is self:
+            self.grab_release()
+
     def _center(self) -> None:
         try:
             self.update_idletasks()
@@ -119,11 +143,23 @@ class BaseDialog(ctk.CTkToplevel):
         except Exception:  # pragma: no cover
             self.geometry(f"{self._width}x{self._height}")
 
-    def _grab(self) -> None:
+    def _grab(self, show_if_hidden: bool = True) -> None:
+        if self._closing or not self.winfo_viewable():
+            return
+        if sys.platform == "win32":
+            hwnd = ctypes.c_void_p(int(self.frame(), 0))
+            user32 = ctypes.windll.user32
+            if not user32.IsWindowVisible(hwnd):
+                # Windows can leave an owned popup hidden after Tk reports it mapped again.
+                if show_if_hidden:
+                    user32.ShowWindowAsync(hwnd, 4)  # SW_SHOWNOACTIVATE
+                    self.after(30, self._grab, False)
+                return
+            dark = ctypes.c_int(ctk.get_appearance_mode() == "Dark")
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark))
+        self.lift()
+        self.focus_set()
         try:
-            self.attributes("-topmost", True)
-            self.lift()
-            self.focus_force()
             self.grab_set()
-        except Exception:  # pragma: no cover
-            pass
+        except TclError:
+            pass  # The owner can be minimized again before Tk grants the grab.

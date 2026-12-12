@@ -328,6 +328,7 @@ class LegacyTaskTests(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
         self.assertIn(str(target), run.call_args_list[0].args[0])
         self.assertIn("Get-ScheduledTask -TaskName 'GhostWire'", run.call_args_list[0].args[0])
+        self.assertIn("CmdletizationQuery_NotFound*,Get-ScheduledTask", run.call_args_list[0].args[0])
         self.assertIn("-Verb RunAs", run.call_args.args[0])
 
         with patch.object(windows_tools, "run_powershell", return_value="") as run:

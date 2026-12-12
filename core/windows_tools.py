@@ -89,7 +89,7 @@ try {{
         $task = Get-ScheduledTask -TaskName 'GhostWire' | Where-Object {{ $_.TaskPath -eq [string][char]92 }}
     }} catch {{
         if (-not $visible -and (
-            $_.FullyQualifiedErrorId -eq 'CmdletizationQuery_NotFound,Get-ScheduledTask' -or
+            $_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*,Get-ScheduledTask' -or
             $_.FullyQualifiedErrorId -match '^HRESULT 0x8007000[23],' -or
             $_.Exception.HResult -in @(-2147024894, -2147024893)
         )) {{ return }}

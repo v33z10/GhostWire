@@ -1053,7 +1053,7 @@ def test_installer_ui() -> None:
         root.destroy()
 
     with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp) / "old-install"
+        directory = Path(tmp).resolve() / "old-install"
         directory.mkdir()
         manifest = directory / "install.json"
         manifest.write_text('{"version":"1.5.4","always_admin":false,"installed_at":"2026-12-01T10:00:00"}')

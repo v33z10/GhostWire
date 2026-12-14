@@ -1,0 +1,68 @@
+name: Windows checks
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.15.2'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+      - run: python -m pip install -r requirements-build.txt
+      - run: python -m pip check
+      - run: python -m unittest tools.test_regressions
+      - run: python tools/selfcheck.py --ui
+      - name: Build distribution
+        shell: powershell
+        run: .\scripts\build_installer.ps1
+      - name: Check packaged installer
+        shell: pwsh
+        run: |
+          $meta = Get-Content dist/GhostWire-Update.json -Raw | ConvertFrom-Json
+          $setup = Join-Path (Get-Location) (Join-Path 'dist' $meta.name)
+          $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+          if ($meta.digest -ne ('sha256:' + $hash)) { throw 'Incorrect release digest' }
+          if ((Get-Item -LiteralPath $setup).Length -ne $meta.size) { throw 'Incorrect release size' }
+          python -c "import pefile,sys; p=pefile.PE(sys.argv[1]); entries=next(r.directory.entries for r in p.DIRECTORY_ENTRY_RESOURCE.entries if r.id==24); d=entries[0].directory.entries[0].data.struct; assert b'requireAdministrator' in p.get_data(d.OffsetToData,d.Size)" $setup
+          if ($LASTEXITCODE -ne 0) { throw 'Setup must declare requireAdministrator' }
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $elevated = [Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          if ($elevated) {
+            $app = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'GhostWire'
+            $arguments = '--silent --no-desktop --no-startmenu --no-registry --no-launch'
+            $process = Start-Process -FilePath $setup -ArgumentList $arguments -WindowStyle Hidden -PassThru
+            if (-not $process.WaitForExit(120000) -or $process.ExitCode -ne 0) { throw 'Setup smoke test failed' }
+            $task = Get-ScheduledTask -TaskName 'GhostWire Launch' -TaskPath '\'
+            if ($task.Principal.RunLevel -ne 'Highest' -or $task.Principal.LogonType -ne 'Interactive' -or
+                $task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $app 'GhostWire.exe') -or
+                $task.Actions[0].Arguments -or $task.Triggers) { throw 'Unexpected launch task definition' }
+            $marker = Join-Path $app '_internal\old-install-marker.txt'
+            Set-Content -LiteralPath $marker -Value 'previous runtime'
+            $process = Start-Process -FilePath $setup -ArgumentList $arguments -WindowStyle Hidden -PassThru
+            if (-not $process.WaitForExit(120000) -or $process.ExitCode -ne 0) { throw 'Reinstall smoke test failed' }
+            if (Test-Path -LiteralPath $marker) { throw 'Reinstall kept the previous runtime' }
+          } else {
+            $app = Join-Path $env:RUNNER_TEMP 'GhostWire-smoke'
+            python -m installer.installer --silent --dir $app --no-desktop --no-startmenu --no-registry --no-launch
+            if ($LASTEXITCODE -ne 0) { throw 'Setup smoke test failed' }
+          }
+          $manifest = Get-Content (Join-Path $app 'install.json') -Raw | ConvertFrom-Json
+          if ($manifest.version -ne $meta.version -or -not $manifest.bundled_runtime) { throw 'Incorrect installation manifest' }
+          if ($elevated) {
+            if (-not $manifest.scheduled_launch) { throw 'Missing scheduled launch marker' }
+            $process = Start-Process -FilePath $setup -ArgumentList ('--silent --remove --dir "{0}"' -f $app) -WindowStyle Hidden -PassThru
+            if (-not $process.WaitForExit(120000) -or $process.ExitCode -ne 0) { throw 'Remove smoke test failed' }
+            if (Get-ScheduledTask -TaskName 'GhostWire Launch' -TaskPath '\' -ErrorAction SilentlyContinue) { throw 'Launch task was not removed' }
+          } else {
+            python -m installer.installer --silent --remove --dir $app
+            if ($LASTEXITCODE -ne 0) { throw 'Remove smoke test failed' }
+          }
+          if (Test-Path (Join-Path $app 'install.json')) { throw 'Installer did not remove GhostWire' }

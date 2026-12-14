@@ -16,5 +16,9 @@
   "sound_deactivation_path": "C:\\WINDOWS\\Media\\Windows Ding.wav",
   "network_module": "process",
   "network_process": "RobloxPlayerBeta.exe, Windows10Universal.exe",
-  "window_geometry": ""
+  "window_geometry": "",
+  "stop_hotkey": "",
+  "auto_update": true,
+  "auto_download": false,
+  "lab_profiles": {}
 }

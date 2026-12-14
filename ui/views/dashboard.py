@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import customtkinter as ctk
 
 from core.models import Mode
+from core.network.packet_profile import PROFILE_SECONDS
 from ui.theme import SIZE_BODY, SIZE_DISPLAY, SIZE_SMALL, SIZE_TINY
 from ui.widgets import (
     Card,
@@ -16,6 +17,7 @@ from ui.widgets import (
     TextBinder,
     Ui,
     add_tooltip,
+    keyboard_button,
     mini_switch,
     separator,
 )
@@ -122,6 +124,7 @@ class DashboardView(ctk.CTkFrame):
             command=self.app.toggle_session,
         )
         self.action_button.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        keyboard_button(self.action_button, ui.color("text"))
 
     # ------------------------------------------------------------- settings
     def _row_shell(self, parent, row: int, icon: str) -> tuple[ctk.CTkFrame, ctk.CTkLabel]:
@@ -163,8 +166,16 @@ class DashboardView(ctk.CTkFrame):
             width=30,
             anchor="w",
         )
-        self.keepalive_unit.grid(row=0, column=3, sticky="w", padx=(2, 8))
+        self.keepalive_unit.grid(row=0, column=3, sticky="w", padx=(2, 0))
         self.texts.bind(self.keepalive_unit, "keepalive.unit")
+        self.profile_button = ctk.CTkButton(
+            row, width=84, height=22, corner_radius=6, font=ui.theme.font(SIZE_TINY, "bold"),
+            fg_color=ui.color("surface_high"), hover_color=ui.color("accent_soft"),
+            text_color=ui.color("accent"), command=self.app.start_packet_profile,
+        )
+        self.profile_button.grid(row=0, column=4, sticky="e", padx=(0, 8))
+        keyboard_button(self.profile_button, ui.color("accent"))
+        add_tooltip(self.profile_button, ui, lambda: ui.t("profiler.hint"))
         self.keepalive_var = ctk.BooleanVar(value=self.app.settings.keepalive_enabled)
         self.keepalive_switch = mini_switch(
             row,
@@ -172,8 +183,28 @@ class DashboardView(ctk.CTkFrame):
             self.keepalive_var,
             lambda: self.app.set_keepalive_enabled(bool(self.keepalive_var.get())),
         )
-        self.keepalive_switch.grid(row=0, column=4, sticky="e")
+        self.keepalive_switch.grid(row=0, column=5, sticky="e")
         add_tooltip(self.keepalive_switch, ui, lambda: ui.t("keepalive.description"))
+
+        self.profile_suggestion_row = ctk.CTkFrame(row, fg_color="transparent")
+        self.profile_suggestion_row.grid(row=1, column=1, columnspan=5, sticky="ew", pady=(1, 4))
+        self.profile_suggestion_row.grid_columnconfigure(0, weight=1)
+        self.profile_suggestion_label = ctk.CTkLabel(
+            self.profile_suggestion_row, text="", height=24, anchor="w", justify="left",
+            font=ui.theme.font(SIZE_TINY), text_color=ui.color("text_muted"), wraplength=250,
+        )
+        self.profile_suggestion_label.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        add_tooltip(self.profile_suggestion_label, ui, lambda: ui.t("profiler.suggestion_hint"))
+        self.profile_apply_button = ctk.CTkButton(
+            self.profile_suggestion_row, width=86, height=22, corner_radius=6,
+            font=ui.theme.font(SIZE_TINY, "bold"), fg_color=ui.color("surface_high"),
+            hover_color=ui.color("accent_soft"), text_color=ui.color("accent"),
+            command=self.app.apply_packet_profile_suggestion,
+        )
+        self.profile_apply_button.grid(row=0, column=1, sticky="e")
+        self.texts.bind(self.profile_apply_button, "profiler.apply")
+        keyboard_button(self.profile_apply_button, ui.color("accent"))
+        self.profile_suggestion_row.grid_remove()
 
         self._separator(body, 1)
 
@@ -302,6 +333,8 @@ class DashboardView(ctk.CTkFrame):
             text_color=ui.color("text_faint"),
             anchor="w",
             height=22,
+            justify="left",
+            wraplength=355,
         )
         self.network_text.grid(row=0, column=1, sticky="w", padx=(6, 6))
         self.elevate_button = ctk.CTkButton(
@@ -326,6 +359,30 @@ class DashboardView(ctk.CTkFrame):
     def _commit_keepalive(self, _event=None) -> None:
         self.app.set_keepalive_size(self.keepalive_size_entry.get().strip())
 
+    def show_keepalive_size(self) -> None:
+        size = str(self.app.settings.keepalive_size)
+        if self.keepalive_size_entry.get().strip() != size:
+            self.keepalive_size_entry.delete(0, "end")
+            self.keepalive_size_entry.insert(0, size)
+
+    def _refresh_profile_suggestion(self, state: str) -> None:
+        profile = self.app.profile_suggestion
+        if not self._changed("profile_suggestion", (profile, state)):
+            return
+        if profile is None:
+            if self.profile_suggestion_row.winfo_manager():
+                self.profile_suggestion_row.grid_remove()
+                self.after_idle(self.app._fit_height)
+            return
+        key = "profiler.suggestion_fallback" if profile.fallback else "profiler.suggestion"
+        self.profile_suggestion_label.configure(
+            text=self.ui.t(key, threshold=profile.proposed_threshold,
+                           count=profile.proposed_bypass_count, total=profile.packet_count)
+        )
+        self.profile_apply_button.configure(state=state)
+        self.profile_suggestion_row.grid()
+        self.after_idle(self.app._fit_height)
+
     # ----------------------------------------------------------------- state
     def refresh(self) -> None:
         app = self.app
@@ -333,23 +390,29 @@ class DashboardView(ctk.CTkFrame):
         controller = app.controller
         ui = self.ui
         active = controller.is_active
+        starting = app.is_starting
+        profile_seconds = app.profile_seconds_left
+        profiling = profile_seconds is not None
 
-        status_key = "status.active" if active else "status.idle"
-        if self._changed("status", status_key):
+        simulated = active and controller.network.name == "null"
+        status_key = ("status.starting" if starting else "status.simulated" if simulated
+                      else "status.active" if active else "status.idle")
+        if self._changed("status", (status_key, controller.mode, profiling)):
             color = ui.color("success") if active else ui.color("text_muted")
             self.status_label.configure(text=ui.t(status_key), text_color=color)
             self.status_dot.configure(image=ui.icon("dot", 11, color))
             hint = (
-                ui.t("status.active_hint", mode=ui.t(f"mode.{controller.mode.value}"))
+                ui.t("status.simulation_hint" if simulated else "status.active_hint",
+                     mode=ui.t(f"mode.{controller.mode.value}"))
                 if active
-                else ui.t("status.idle_hint")
+                else ui.t("profiler.running" if profiling else "network.probing" if starting else "status.idle_hint")
             )
             self.status_hint.configure(text=hint)
 
-        if self._changed("action", active):
-            if active:
+        if self._changed("action", (active, starting)):
+            if active or starting:
                 self.action_button.configure(
-                    text=ui.t("action.stop"),
+                    text=ui.t("common.cancel" if starting else "action.stop"),
                     fg_color=ui.color("danger"),
                     hover_color=ui.color("danger_hover"),
                     text_color="#FFFFFF",
@@ -383,10 +446,18 @@ class DashboardView(ctk.CTkFrame):
         self.strict_var.set(bool(settings.strict_hotkey))
         self.topmost_var.set(bool(settings.always_on_top))
 
-        if self.keepalive_size_entry.get().strip() != str(settings.keepalive_size):
-            if not self._entry_focused(self.keepalive_size_entry):
-                self.keepalive_size_entry.delete(0, "end")
-                self.keepalive_size_entry.insert(0, str(settings.keepalive_size))
+        if not self._entry_focused(self.keepalive_size_entry):
+            self.show_keepalive_size()
+        profile_state = "normal" if (
+            profile_seconds is None and not active and not starting and controller.network.name == "process"
+        ) else "disabled"
+        profile_text = (
+            ui.t("profiler.button", seconds=PROFILE_SECONDS) if profile_seconds is None
+            else ui.t("profiler.countdown", seconds=profile_seconds)
+        )
+        if self._changed("profiler", (profile_text, profile_state)):
+            self.profile_button.configure(text=profile_text, state=profile_state)
+        self._refresh_profile_suggestion(profile_state)
         if self.seconds_entry.get().strip() != str(settings.auto_shutdown_seconds):
             if not self._entry_focused(self.seconds_entry):
                 self.seconds_entry.delete(0, "end")

@@ -90,11 +90,13 @@ def _get_extended_udp_table(family: int) -> bytes | None:
     return buffer.raw
 
 
-def list_udp_endpoints(include_ipv6: bool = True) -> list[UdpEndpoint]:
+def list_udp_endpoints(include_ipv6: bool = True, *, require_complete: bool = False) -> list[UdpEndpoint]:
     """Enumerate every UDP endpoint on the machine alongside its owning PID."""
     endpoints: list[UdpEndpoint] = []
 
     raw = _get_extended_udp_table(AF_INET)
+    if require_complete and raw is None:
+        raise NetworkError("Windows could not read the IPv4 UDP table.", code="endpoints")
     if raw:
         count = ctypes.c_uint32.from_buffer_copy(raw, 0).value
         row_size = sizeof(_MIB_UDPROW_OWNER_PID)
@@ -109,6 +111,8 @@ def list_udp_endpoints(include_ipv6: bool = True) -> list[UdpEndpoint]:
 
     if include_ipv6:
         raw6 = _get_extended_udp_table(AF_INET6)
+        if require_complete and raw6 is None:
+            raise NetworkError("Windows could not read the IPv6 UDP table.", code="endpoints")
         if raw6:
             count = ctypes.c_uint32.from_buffer_copy(raw6, 0).value
             row_size = sizeof(_MIB_UDP6ROW_OWNER_PID)
@@ -134,6 +138,16 @@ def ports_for_pids(pids: Iterable[int]) -> set[int]:
     if not wanted:
         return set()
     return {endpoint.port for endpoint in list_udp_endpoints() if endpoint.pid in wanted}
+
+
+def port_ownership(pids: set[int]) -> tuple[set[int], set[int]]:
+    """Return all selected ports and the ports owned by the selection alone."""
+    if not pids:
+        return set(), set()
+    selected, other = set(), set()
+    for endpoint in list_udp_endpoints(require_complete=True):
+        (selected if endpoint.pid in pids else other).add(endpoint.port)
+    return selected, selected - other
 
 
 def pids_for_processes(names: Iterable[str]) -> set[int]:

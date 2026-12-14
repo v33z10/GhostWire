@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from .lab import load_lab_profiles
 from .paths import default_activation_sound, default_deactivation_sound
 
 VALID_LANGUAGES = ("en", "ru")
@@ -14,7 +15,7 @@ VALID_THEMES = ("dark", "light")
 VALID_MODES = ("freeze", "teleport")
 VALID_MODULES = ("null", "process", "pydivert")
 
-_GEOMETRY_RE = re.compile(r"^\d{2,5}x\d{2,5}([+-]\d{1,5}){2}$")
+_GEOMETRY_RE = re.compile(r"^\d{2,5}x\d{2,5}((?:\+-|[+-])\d{1,5}){2}$")
 
 MAX_KEEPALIVE_PATTERNS = 64
 MAX_PATTERN_LENGTH = 256
@@ -23,10 +24,14 @@ MAX_PATTERN_LENGTH = 256
 def _as_bool(value: Any, default: bool) -> bool:
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)):
+    if isinstance(value, (int, float)) and value in (0, 1):
         return bool(value)
     if isinstance(value, str):
-        return value.strip().lower() in {"1", "true", "yes", "on"}
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off"}:
+            return False
     return default
 
 
@@ -66,10 +71,12 @@ class Settings:
 
     hotkey_enabled: bool = True
     hotkey: str = "ctrl+shift+g"
+    stop_hotkey: str = ""
     strict_hotkey: bool = True
 
     always_on_top: bool = True
     auto_update: bool = True
+    auto_download: bool = False
 
     sound_activation_enabled: bool = True
     sound_activation_path: str = field(default_factory=default_activation_sound)
@@ -79,6 +86,7 @@ class Settings:
     network_module: str = "process"
     network_process: str = "RobloxPlayerBeta.exe, Windows10Universal.exe"
     window_geometry: str = ""
+    lab_profiles: dict[str, dict] = field(default_factory=dict)
 
     # ------------------------------------------------------------------ I/O
     def to_dict(self) -> dict[str, Any]:
@@ -106,9 +114,11 @@ class Settings:
             ),
             hotkey_enabled=_as_bool(data.get("hotkey_enabled"), defaults.hotkey_enabled),
             hotkey=_as_text(data.get("hotkey"), defaults.hotkey, 128),
+            stop_hotkey=_as_text(data.get("stop_hotkey"), defaults.stop_hotkey, 128),
             strict_hotkey=_as_bool(data.get("strict_hotkey"), defaults.strict_hotkey),
             always_on_top=_as_bool(data.get("always_on_top"), defaults.always_on_top),
             auto_update=_as_bool(data.get("auto_update"), defaults.auto_update),
+            auto_download=_as_bool(data.get("auto_download", data.get("auto_update")), defaults.auto_download),
             sound_activation_enabled=_as_bool(
                 data.get("sound_activation_enabled"), defaults.sound_activation_enabled
             ),
@@ -127,6 +137,7 @@ class Settings:
             ).strip()
             or defaults.network_process,
             window_geometry=_as_text(data.get("window_geometry"), "", 64),
+            lab_profiles=load_lab_profiles(data.get("lab_profiles")),
         )
         if settings.window_geometry and not _GEOMETRY_RE.match(settings.window_geometry):
             settings.window_geometry = ""

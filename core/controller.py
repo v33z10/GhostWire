@@ -97,14 +97,14 @@ class Controller:
             LOG.warning("keep-alive update failed: %s", exc)
 
     # -------------------------------------------------------------- lifecycle
-    def start(self) -> bool:
+    def start(self, activate: Callable[[Mode], None] | None = None) -> bool:
         if self.is_active:
             return False
         try:
             self._network.set_keepalive_size(
                 self._settings.keepalive_size if self._settings.keepalive_enabled else None
             )
-            self._network.activate(self._mode)
+            (activate or self._network.activate)(self._mode)
         except NetworkError as exc:
             LOG.error("activation failed: %s", exc)
             self._emit(
@@ -159,14 +159,15 @@ class Controller:
             self.stop("auto")
             return None
         if self.is_active and not self._network.is_active:
-            LOG.error("network backend stopped unexpectedly")
+            error = getattr(self._network, "last_error", None) or "backend stopped"
+            LOG.error("network backend stopped unexpectedly: %s", error)
             self._emit(
                 (
                     "error",
                     {
-                        "error": getattr(self._network, "last_error", None) or "backend stopped",
+                        "error": error,
                         "kind": "network",
-                        "code": "module",
+                        "code": "driver" if getattr(self._network, "driver_state", None) == "error" else "module",
                     },
                 )
             )

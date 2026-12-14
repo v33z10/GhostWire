@@ -3,36 +3,48 @@
 from __future__ import annotations
 
 import json
+import importlib.util
 import logging
+import math
 import os
 import queue
 import re
 import sys
 import threading
 import time
+import webbrowser
+from dataclasses import replace
 from pathlib import Path
+from tkinter import filedialog, messagebox
 from typing import Any, Callable
 
 import customtkinter as ctk
 from PIL import Image
 
 from audio import AudioService
-from config import ConfigManager, default_activation_sound, default_deactivation_sound
-from config.paths import install_manifest
+from config import ConfigManager, Settings, default_activation_sound, default_deactivation_sound
+from config.paths import install_manifest, log_dir
 from core import updates
 from core.controller import Controller
+from core.install_files import installed_manifest
 from core.models import Mode
 from core.network import create_network_module
+from core.network.packet_profile import PROFILE_SECONDS, PacketSizeProfile
 from core.network.process_module import ProcessUdpNetworkModule
 from core.platform import is_admin, relaunch_as_admin
+from core.session_history import SessionHistory
+from core.windows_shell import window_work_area
 from hotkeys.listener import HotkeyEngine
 from hotkeys.model import canonical, ordered_tokens, parse_combo
+from core.version import AUTHOR, AUTHOR_URL, VERSION as APP_VERSION
 from locales import I18n, LOCALES_DIR
 from ui.dialogs import AdminDialog, HotkeyDialog, ProcessPickerDialog
+from ui.dialogs.tools_dialog import HistoryDialog, MaintenanceDialog, SettingsTransferDialog
+from ui.dialogs.traffic_lab import TrafficLabDialog
 from ui.icons import IconManager, set_window_icon
 from ui.theme import SIZE_SMALL, SIZE_TINY, Theme
 from ui.views import DashboardView, SettingsView
-from ui.widgets import IconButton, Toast, Ui, add_tooltip
+from ui.widgets import IconButton, Toast, Ui, add_tooltip, keyboard_button
 
 LOG = logging.getLogger(__name__)
 
@@ -43,7 +55,7 @@ DEFAULT_HEIGHT = 430
 MIN_HEIGHT = 380
 MINI_HEIGHT = 72
 
-_GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]\d+)([+-]\d+)$")
+_GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)((?:\+-|[+-])\d+)((?:\+-|[+-])\d+)$")
 
 
 def _clock(seconds: float) -> str:
@@ -52,11 +64,12 @@ def _clock(seconds: float) -> str:
 
 
 class GhostWireApp(ctk.CTk):
-    VERSION = "1.5.4"
+    VERSION = APP_VERSION
 
     def __init__(self) -> None:
         self._config = ConfigManager()
         self.settings = self._config.load()
+        self._config_recovery = self._config.last_error
         self._theme = Theme()
 
         ctk.set_appearance_mode("dark")
@@ -69,6 +82,8 @@ class GhostWireApp(ctk.CTk):
 
         self._audio = AudioService()
         self._network = self._make_network()
+        self.history = SessionHistory()
+        self._last_network_error = ""
         self._controller = Controller(
             self.settings,
             self._network,
@@ -83,6 +98,13 @@ class GhostWireApp(ctk.CTk):
         self._probe_at = 0.0
         self._probe_pids: set[int] = set()
         self._probe_ports: set[int] = set()
+        self._probe_detected = set()
+        self._probing = False
+        self._probe_error = False
+        self._position_job = None
+        self._pending_start = None
+        self._profile_deadline: float | None = None
+        self._profile_suggestion: PacketSizeProfile | None = None
         self._session_started = 0.0
         self._no_packet_warned = False
         self._ka_warned = False
@@ -92,8 +114,7 @@ class GhostWireApp(ctk.CTk):
         self._update_busy = False
         self._update_error = ""
         self._update_percent = 0
-        self._update_apply_after_download = False
-        self._updating = False
+        self._can_install_update = False
 
         self._configure_window()
         self._build_ui()
@@ -103,9 +124,14 @@ class GhostWireApp(ctk.CTk):
         self.after(20, self._drain_actions)
         self.after(120, self._tick)
         self.after(120, self._fit_height)
+        self.after(180, self._keep_window_visible)
         self.after(700, self._auto_request_admin)
         self.after(2500, self._auto_update_check)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind("<Configure>", self._schedule_position_check, add="+")
+        if self._config_recovery:
+            self.after(320, lambda: self.show_toast(
+                self.ui.t("error.config_recovered", error=self._config_recovery), "warning"))
 
     # ------------------------------------------------------------- services
     def _make_network(self):
@@ -135,6 +161,27 @@ class GhostWireApp(ctk.CTk):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
         set_window_icon(self)
+
+    def _schedule_position_check(self, event) -> None:
+        if event.widget is self:
+            if self._position_job is not None:
+                self.after_cancel(self._position_job)
+            self._position_job = self.after(350, self._keep_window_visible)
+
+    def _keep_window_visible(self) -> None:
+        self._position_job = None
+        if sys.platform != "win32" or self.state() != "normal":
+            return
+        x, y = self.winfo_x(), self.winfo_y()
+        width, height = self.winfo_width(), self.winfo_height()
+        try:
+            left, top, right, bottom = window_work_area(x, y, width, height + 35)
+        except OSError:
+            return
+        new_x = max(left, min(x, right - width))
+        new_y = max(top, min(y, bottom - height - 35))
+        if (new_x, new_y) != (x, y):
+            self.geometry(f"+{new_x}+{new_y}")
 
     def _build_ui(self) -> None:
         self._build_header()
@@ -215,12 +262,19 @@ class GhostWireApp(ctk.CTk):
         self.brand_label.pack(side="left")
         self.meta_label = ctk.CTkLabel(
             brand_text,
-            text=f"v{self.VERSION} · by v33z10",
-            font=ui.theme.font(13),
+            text=f"v{self.VERSION}",
+            font=ui.theme.font(12),
             text_color=ui.color("text_muted"),
             anchor="w",
         )
-        self.meta_label.pack(side="left", padx=(10, 0))
+        self.meta_label.pack(side="left", padx=(5, 0))
+        self.author_link = ctk.CTkButton(
+            brand_text, text=f"by {AUTHOR}", width=10, height=28, corner_radius=5,
+            font=ui.theme.font(11), fg_color="transparent", text_color=ui.color("accent"),
+            hover_color=ui.color("surface_high"), command=lambda: webbrowser.open(AUTHOR_URL),
+        )
+        self.author_link.pack(side="left", padx=(2, 0))
+        keyboard_button(self.author_link, ui.color("accent"))
 
         actions = ctk.CTkFrame(header, fg_color="transparent")
         actions.grid(row=0, column=2, sticky="e")
@@ -297,6 +351,7 @@ class GhostWireApp(ctk.CTk):
             command=self.toggle_session,
         )
         self._mini_button.grid(row=0, column=4, sticky="e")
+        keyboard_button(self._mini_button, ui.color("accent"))
         self._mini_expand = IconButton(
             bar,
             ui,
@@ -348,8 +403,8 @@ class GhostWireApp(ctk.CTk):
             height = max(MIN_HEIGHT, min(900, header + content + 10))
             geometry = self.geometry()
             match = _GEOMETRY_RE.match(geometry)
-            x, y = (int(match.group(3)), int(match.group(4))) if match else (0, 0)
-            self.geometry(f"{WINDOW_WIDTH}x{height}+{x}+{y}")
+            position = "".join(match.groups()[2:]) if match else "+0+0"
+            self.geometry(f"{WINDOW_WIDTH}x{height}{position}")
         except Exception:  # pragma: no cover
             LOG.debug("height fit failed", exc_info=True)
 
@@ -359,7 +414,7 @@ class GhostWireApp(ctk.CTk):
             return
         geometry = self.geometry()
         match = _GEOMETRY_RE.match(geometry)
-        x, y = (int(match.group(3)), int(match.group(4))) if match else (0, 0)
+        position = "".join(match.groups()[2:]) if match else "+0+0"
 
         self._mini = mini
         if mini:
@@ -368,7 +423,7 @@ class GhostWireApp(ctk.CTk):
             self._host.grid_remove()
             self._mini_bar.grid()
             self.minsize(WINDOW_WIDTH, MINI_HEIGHT)
-            self.geometry(f"{WINDOW_WIDTH}x{MINI_HEIGHT}+{x}+{y}")
+            self.geometry(f"{WINDOW_WIDTH}x{MINI_HEIGHT}{position}")
             self._refresh_mini()
         else:
             self._mini_bar.grid_remove()
@@ -378,9 +433,9 @@ class GhostWireApp(ctk.CTk):
             restore = self._saved_geometry or f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}"
             match = _GEOMETRY_RE.match(restore)
             if match:
-                self.geometry(f"{match.group(1)}x{match.group(2)}+{x}+{y}")
+                self.geometry(f"{match.group(1)}x{match.group(2)}{position}")
             else:
-                self.geometry(f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}+{x}+{y}")
+                self.geometry(f"{WINDOW_WIDTH}x{DEFAULT_HEIGHT}{position}")
             self.after(20, self._fit_height)
             self.dashboard.refresh()
 
@@ -389,9 +444,10 @@ class GhostWireApp(ctk.CTk):
         active = self.controller.is_active
         color = ui.color("success") if active else ui.color("text_muted")
         self._mini_dot.configure(image=ui.icon("dot", 11, color))
-        self._mini_status.configure(
-            text=ui.t("status.active" if active else "status.idle"), text_color=color
-        )
+        simulated = active and self.controller.network.name == "null"
+        status = ("status.starting" if self.is_starting else "status.simulated_short" if simulated
+                  else "status.active" if active else "status.idle")
+        self._mini_status.configure(text=ui.t(status), text_color=color)
         self._mini_mode.configure(text=ui.t(f"mode.{self.controller.mode.value}"))
         remaining = self.controller.remaining_seconds() if active else None
         self._mini_timer.configure(
@@ -399,9 +455,9 @@ class GhostWireApp(ctk.CTk):
             if remaining is not None and self.settings.auto_shutdown_enabled
             else ""
         )
-        if active:
+        if active or self.is_starting:
             self._mini_button.configure(
-                text=ui.t("action.stop"),
+                text=ui.t("common.cancel" if self.is_starting else "action.stop"),
                 fg_color=ui.color("danger"),
                 hover_color=ui.color("danger_hover"),
                 text_color="#FFFFFF",
@@ -416,26 +472,71 @@ class GhostWireApp(ctk.CTk):
 
     # ---------------------------------------------------------- controller ops
     def toggle_session(self) -> None:
-        if self.controller.is_active:
-            self.controller.stop("manual")
-            self._refresh_views()
+        if self._profile_deadline is not None:
+            self.show_toast(self.ui.t("profiler.busy"), "info")
+            return
+        if self.controller.is_active or self._pending_start is not None:
+            self.stop_session()
             return
         network = self.controller.network
         if isinstance(network, ProcessUdpNetworkModule) and not is_admin():
             self._show_admin_dialog()
             return
-        if self.controller.start():
+        if isinstance(network, ProcessUdpNetworkModule):
+            self._scan_before_start(network)
+        else:
+            self._start_session()
+
+    @property
+    def is_starting(self) -> bool:
+        return self._pending_start is not None
+
+    def _scan_before_start(self, module: ProcessUdpNetworkModule) -> None:
+        request = object()
+        self._pending_start = request
+        self._refresh_views()
+
+        def finish(snapshot, error) -> None:
+            if self._pending_start is not request or self.controller.network is not module:
+                return
+            self._pending_start = None
+            if error is not None:
+                self._on_controller_event(("error", {"error": str(error), "code": getattr(error, "code", "endpoints")}))
+                return
+            self._start_session(lambda mode: module.activate_prepared(mode, snapshot))
+
+        def scan() -> None:
+            try:
+                snapshot = module.scan()
+            except Exception as exc:  # noqa: BLE001
+                self.post(lambda error=exc: finish(None, error))
+            else:
+                self.post(lambda: finish(snapshot, None))
+
+        threading.Thread(target=scan, name="ghostwire-start-check", daemon=True).start()
+
+    def _start_session(self, activate: Callable[[Mode], None] | None = None) -> None:
+        if self.controller.start(activate):
             self._session_started = time.monotonic()
             self._no_packet_warned = False
             self._ka_warned = False
+        self._refresh_views()
+
+    def stop_session(self, reason: str = "manual") -> None:
+        self._pending_start = None
+        if self.controller.is_active:
+            self.controller.stop(reason)
         self._refresh_views()
 
     def _show_admin_dialog(self) -> None:
         self._with_modal(lambda: self.wait_window(AdminDialog(self, self)))
 
     def set_mode(self, mode: str) -> None:
-        self.settings.mode = Mode.coerce(mode).value
-        self.controller.set_mode(Mode.coerce(mode))
+        new_mode = Mode.coerce(mode)
+        if self.controller.mode is not new_mode:
+            self._profile_suggestion = None
+        self.settings.mode = new_mode.value
+        self.controller.set_mode(new_mode)
         self._save()
         self._refresh_views()
         self._warn_keepalive()
@@ -472,11 +573,105 @@ class GhostWireApp(ctk.CTk):
         if value == self.settings.keepalive_size:
             self._refresh_views()
             return
+        self._profile_suggestion = None
         self.settings.keepalive_size = value
         self.controller.set_keepalive_size(value)
         self._save()
         self._refresh_views()
         self._warn_keepalive()
+
+    @property
+    def profile_seconds_left(self) -> int | None:
+        if self._profile_deadline is None:
+            return None
+        return max(1, math.ceil(min(PROFILE_SECONDS, self._profile_deadline - time.monotonic())))
+
+    @property
+    def profile_suggestion(self) -> PacketSizeProfile | None:
+        return self._profile_suggestion
+
+    def start_packet_profile(self) -> None:
+        if self._profile_deadline is not None:
+            return
+        if self.controller.is_active or self.is_starting:
+            self.show_toast(self.ui.t("profiler.stop_first"), "info")
+            return
+        module = self.controller.network
+        if not isinstance(module, ProcessUdpNetworkModule):
+            return
+        if not self.is_elevated():
+            self._show_admin_dialog()
+            return
+
+        mode = self.controller.mode
+        current_threshold = self.settings.keepalive_size
+        self._profile_suggestion = None
+        self._profile_deadline = math.inf
+        self._refresh_views()
+
+        def update_countdown(deadline: float) -> None:
+            self._profile_deadline = deadline
+            self._refresh_views()
+
+        def capture_started(deadline: float) -> None:
+            self.post(lambda: update_countdown(deadline))
+
+        def capture() -> None:
+            try:
+                profile = module.profile_packet_size(mode, capture_started, minimum_threshold=current_threshold)
+            except Exception as exc:
+                self.post(lambda error=exc: self._finish_packet_profile(module, mode, current_threshold, None, error))
+            else:
+                self.post(lambda: self._finish_packet_profile(module, mode, current_threshold, profile))
+
+        threading.Thread(target=capture, name="ghostwire-packet-profiler", daemon=True).start()
+
+    def _finish_packet_profile(
+        self, module: ProcessUdpNetworkModule, mode: Mode, current_threshold: int,
+        profile: PacketSizeProfile | None, error: Exception | None = None
+    ) -> None:
+        self._profile_deadline = None
+        if self.controller.network is not module or self.controller.mode is not mode:
+            self.show_toast(self.ui.t("profiler.target_changed"), "info")
+        elif self.settings.keepalive_size != current_threshold:
+            self.show_toast(self.ui.t("profiler.threshold_changed"), "info")
+        elif error is not None:
+            code = getattr(error, "code", "")
+            if code == "process":
+                self.show_toast(self.ui.t("profiler.no_process"), "info")
+            elif code == "profile_busy":
+                self.show_toast(self.ui.t("profiler.stop_first"), "info")
+            else:
+                LOG.warning("Packet size profiling failed: %s", error)
+                self.show_toast(self.ui.t("profiler.failed", error=error), "error")
+        elif profile is None or profile.packet_count == 0:
+            self.show_toast(self.ui.t("profiler.no_packets"), "info")
+        elif profile.threshold is None:
+            self.show_toast(self.ui.t("profiler.no_small_packets"), "info")
+        elif profile.proposed_threshold is not None:
+            self._profile_suggestion = profile
+            self.show_toast(self.ui.t("profiler.kept_current", threshold=current_threshold,
+                                      proposed=profile.proposed_threshold), "info")
+        else:
+            self._save_profile_threshold(profile, profile.threshold, profile.bypass_count)
+        self._refresh_views()
+
+    def apply_packet_profile_suggestion(self) -> None:
+        profile = self._profile_suggestion
+        if profile is None or profile.proposed_threshold is None or self.controller.is_active or self.is_starting:
+            return
+        self._save_profile_threshold(profile, profile.proposed_threshold, profile.proposed_bypass_count)
+        self._refresh_views()
+
+    def _save_profile_threshold(self, profile: PacketSizeProfile, threshold: int, bypass_count: int) -> None:
+        if not self._save(replace(self.settings, keepalive_size=threshold)):
+            return
+        self._profile_suggestion = None
+        self.controller.set_keepalive_size(threshold)
+        self.dashboard.show_keepalive_size()
+        message = "profiler.saved_fallback" if profile.fallback else "profiler.saved"
+        self.show_toast(self.ui.t(message, threshold=threshold, count=bypass_count,
+                                  total=profile.packet_count), "success")
 
     def set_auto_enabled(self, enabled: bool) -> None:
         self.settings.auto_shutdown_enabled = bool(enabled)
@@ -537,11 +732,16 @@ class GhostWireApp(ctk.CTk):
         )
 
     def _rebuild_network(self, network) -> bool:
+        self._pending_start = None
         if not self.controller.replace_network(network):
             return False
+        self._profile_suggestion = None
         self._probe_at = 0.0
         self._probe_pids = set()
         self._probe_ports = set()
+        self._probe_detected = set()
+        self._probing = False
+        self._probe_error = False
         return True
 
     def is_elevated(self) -> bool:
@@ -550,17 +750,27 @@ class GhostWireApp(ctk.CTk):
     def _probe(self) -> tuple[set[int], set[int]]:
         module = self.controller.network
         now = time.monotonic()
-        if now - self._probe_at < 2.0:
-            return self._probe_pids, self._probe_ports
-        self._probe_at = now
-        if isinstance(module, ProcessUdpNetworkModule):
-            try:
-                self._probe_pids, self._probe_ports = module.probe()
-            except Exception:  # noqa: BLE001
-                LOG.debug("process probe failed", exc_info=True)
-                self._probe_pids, self._probe_ports = set(), set()
-        else:
-            self._probe_pids, self._probe_ports = set(), set()
+        if not self._probing and now - self._probe_at >= 2.0 and isinstance(module, ProcessUdpNetworkModule):
+            self._probe_at = now
+            self._probing = True
+
+            def read_snapshot() -> None:
+                try:
+                    snapshot = module.scan()
+                except Exception:  # noqa: BLE001
+                    LOG.debug("UDP discovery failed", exc_info=True)
+                    self.post(lambda: received(None))
+                else:
+                    self.post(lambda: received(snapshot))
+
+            def received(snapshot) -> None:
+                if self.controller.network is module:
+                    self._probing = False
+                    self._probe_error = snapshot is None
+                    self._probe_pids, self._probe_detected, self._probe_ports = snapshot or (set(), set(), set())
+                    self._refresh_views()
+
+            threading.Thread(target=read_snapshot, name="ghostwire-discovery", daemon=True).start()
         return self._probe_pids, self._probe_ports
 
     def network_state(self) -> dict[str, Any]:
@@ -572,15 +782,22 @@ class GhostWireApp(ctk.CTk):
             return {"text": ui.t("network.admin_required"), "kind": "warning", "elevate": True}
 
         pids, ports = self._probe()
-        primary = module.active_process_name()
-        if not pids:
+        primary = ", ".join(module.process_names)
+        detected = len(self._probe_detected)
+        if self._probe_error and not module.is_active:
+            return {"text": ui.t("network.probe_error"), "kind": "warning", "elevate": False}
+        if not pids and not module.is_active:
+            if self._probing:
+                return {"text": ui.t("network.probing"), "kind": "muted", "elevate": False}
             return {
                 "text": ui.t("network.process_missing", process=primary),
                 "kind": "warning",
                 "elevate": False,
             }
-        if not ports:
+        if not detected and not module.is_active:
             return {"text": ui.t("network.waiting_match"), "kind": "muted", "elevate": False}
+        if not ports and not module.is_active:
+            return {"text": ui.t("network.shared_ports"), "kind": "warning", "elevate": False}
         if self.controller.is_active:
             if self.settings.keepalive_enabled:
                 text = ui.t(
@@ -599,28 +816,34 @@ class GhostWireApp(ctk.CTk):
                     held=module.packets_held,
                     seen=module.packets_seen,
                 )
-            return {"text": text, "kind": "ok", "elevate": False}
+            text = f"{text} · {ui.t('network.coverage', selected=module.endpoint_count, total=detected or module.endpoint_count)}"
+            if module.send_errors:
+                text = f"{text} · {ui.t('network.send_errors', count=module.send_errors)}"
+            return {"text": text, "kind": "warning" if module.send_errors else "ok", "elevate": False}
         return {
-            "text": ui.t("network.ready", process=primary, count=len(ports)),
+            "text": ui.t("network.coverage_ready", selected=module.eligible_count(ports), total=detected),
             "kind": "ok",
             "elevate": False,
         }
 
     def _auto_request_admin(self) -> None:
-        """Ask for elevation on launch; only once and only for the real backend."""
+        """Honor the installed launch preference and retain the portable default."""
         if os.environ.get("GHOSTWIRE_NO_ELEVATE"):
             return
-        if is_admin() or not isinstance(self.controller.network, ProcessUdpNetworkModule):
+        if is_admin():
             return
         manifest = install_manifest()
         if manifest.is_file():
             try:
                 install_info = json.loads(manifest.read_text(encoding="utf-8"))
-                if isinstance(install_info, dict) and install_info.get("always_admin") is False:
+                if isinstance(install_info, dict) and type(install_info.get("always_admin")) is bool:
+                    if install_info["always_admin"]:
+                        self.request_elevation(quiet=True)
                     return
             except (OSError, ValueError):
                 pass
-        self.request_elevation(quiet=True)
+        if isinstance(self.controller.network, ProcessUdpNetworkModule):
+            self.request_elevation(quiet=True)
 
     def request_elevation(self, quiet: bool = False) -> None:
         if is_admin():
@@ -648,6 +871,7 @@ class GhostWireApp(ctk.CTk):
     def _bind_hotkeys(self) -> None:
         self._hotkeys = HotkeyEngine(on_trigger=self._on_hotkey)
         self._hotkeys.set_combo(self.settings.hotkey)
+        self._hotkeys.set_stop_combo(self.settings.stop_hotkey, self._on_stop_hotkey)
         self._hotkeys.set_strict(self.settings.strict_hotkey)
         self._hotkeys.set_enabled(self.settings.hotkey_enabled)
         self.after(350, self._start_hotkeys)
@@ -661,6 +885,9 @@ class GhostWireApp(ctk.CTk):
 
     def _on_hotkey(self) -> None:
         self.post(self._toggle_from_hotkey)
+
+    def _on_stop_hotkey(self) -> None:
+        self.post(lambda: self.stop_session("hotkey"))
 
     def _toggle_from_hotkey(self) -> None:
         if self._modal_open:
@@ -676,7 +903,11 @@ class GhostWireApp(ctk.CTk):
         return self.ui.i18n.format_combo(tokens) if tokens else self.ui.t("hotkey.none")
 
     def set_hotkey(self, combo: str) -> None:
-        self.settings.hotkey = canonical(parse_combo(combo))
+        value = canonical(parse_combo(combo))
+        if value and value == self.settings.stop_hotkey:
+            self.show_toast(self.ui.t("hotkey.conflict"), "warning")
+            return
+        self.settings.hotkey = value
         self._hotkeys.set_combo(self.settings.hotkey)
         self._save()
         tokens = self.hotkey_tokens()
@@ -710,6 +941,56 @@ class GhostWireApp(ctk.CTk):
     def open_hotkey_dialog(self) -> None:
         self._with_modal(self._show_hotkey_dialog)
 
+    def open_stop_hotkey_dialog(self) -> None:
+        def show() -> None:
+            tokens = ordered_tokens(parse_combo(self.settings.stop_hotkey) or ())
+            self.wait_window(HotkeyDialog(self, self, tokens, on_saved=self.set_stop_hotkey))
+
+        self._with_modal(show)
+
+    def set_stop_hotkey(self, combo: str) -> None:
+        value = canonical(parse_combo(combo))
+        if value and value == self.settings.hotkey:
+            self.show_toast(self.ui.t("hotkey.conflict"), "warning")
+            return
+        self.settings.stop_hotkey = value
+        self._hotkeys.set_stop_combo(value, self._on_stop_hotkey)
+        self._save()
+        self._refresh_views()
+
+    def reset_stop_hotkey(self) -> None:
+        self.set_stop_hotkey("")
+        self.show_toast(self.ui.t("hotkey.cleared"))
+
+    def test_hotkey(self) -> None:
+        if not self.settings.hotkey or not self._hotkeys.start():
+            self.show_toast(self.ui.t("hotkey.test_unavailable"), "warning")
+            return
+
+        def show() -> None:
+            from ui.dialogs import BaseDialog
+
+            dialog = BaseDialog(self, self, self.ui.t("hotkey.test"), 390, 175)
+            heading = self.ui.t("hotkey.test_hint", combo=self.hotkey_label())
+            dialog.add_heading("keyboard", self.ui.t("hotkey.test"), heading)
+            status = ctk.CTkLabel(dialog, text=self.ui.t("hotkey.test_waiting"))
+            status.grid(row=1, column=0, sticky="ew", padx=18, pady=(8, 0))
+            button = ctk.CTkButton(dialog, text=self.ui.t("common.cancel"), command=dialog.close)
+            keyboard_button(button, self.ui.color("accent"))
+            button.grid(row=2, column=0, padx=18, pady=10)
+
+            def recognized() -> None:
+                if status.winfo_exists():
+                    status.configure(text=self.ui.t("hotkey.test_ok"), text_color=self.ui.color("success"))
+
+            self._hotkeys.set_test_callback(lambda: self.post(recognized))
+            try:
+                self.wait_window(dialog)
+            finally:
+                self._hotkeys.set_test_callback(None)
+
+        self._with_modal(show)
+
     def _show_hotkey_dialog(self) -> None:
         dialog = HotkeyDialog(self, self, self.hotkey_tokens(), on_saved=self.set_hotkey)
         self.wait_window(dialog)
@@ -718,13 +999,10 @@ class GhostWireApp(ctk.CTk):
         if self._modal_open:
             return
         self._modal_open = True
-        was_enabled = self.settings.hotkey_enabled
-        self._hotkeys.set_enabled(False)
         try:
             opener()
         finally:
             self._modal_open = False
-            self._hotkeys.set_enabled(was_enabled)
             self._refresh_views()
 
     # ----------------------------------------------------------------- window
@@ -772,6 +1050,121 @@ class GhostWireApp(ctk.CTk):
         self.set_sound_path(kind, default)
         self.show_toast(self.ui.t("sounds.reset"), "info")
 
+    def open_log_folder(self) -> None:
+        try:
+            folder = log_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(folder))
+        except (OSError, AttributeError) as exc:
+            self.show_toast(self.ui.t("tools.logs_error", error=str(exc)), "error")
+
+    def open_diagnostics(self) -> None:
+        self._with_modal(lambda: self.wait_window(MaintenanceDialog(self)))
+
+    def open_traffic_lab(self) -> None:
+        if self.controller.is_active or self.is_starting:
+            self.show_toast(self.ui.t("tools.stop_first"), "warning")
+            return
+        self._with_modal(lambda: self.wait_window(TrafficLabDialog(self)))
+
+    def save_lab_profiles(self, profiles: dict[str, dict]) -> bool:
+        candidate = replace(self.settings, lab_profiles=profiles)
+        if not self._config.save(candidate):
+            self.show_toast(self.ui.t("error.config", error=self._config.last_error or ""), "error")
+            return False
+        self.settings.lab_profiles = profiles
+        return True
+
+    def diagnostic_report(self) -> str:
+        t = self.ui.t
+        module = self.controller.network
+        yes = lambda value: t("tools.yes" if value else "tools.no")
+        from platform import system, release
+
+        package = importlib.util.find_spec("pydivert") is not None
+        driver_state = getattr(module, "driver_state", "unverified")
+        fields = (
+            ("version", self.VERSION),
+            ("windows", f"{system()} {release()}"),
+            ("admin", yes(self.is_elevated())),
+            ("driver_package", yes(package)),
+            ("driver", t(f"tools.driver_{driver_state}")),
+            ("hotkeys", yes(self._hotkeys.is_running)),
+            ("format", t(f"tools.format_{self._package_type()}")),
+            ("last_error", self._last_network_error or t("common.none")),
+        )
+        return "\n".join(f"{t(f'tools.report_{key}')}  {value}" for key, value in fields)
+
+    def open_history(self) -> None:
+        self._with_modal(lambda: self.wait_window(HistoryDialog(self)))
+
+    def export_settings(self) -> None:
+        path = filedialog.asksaveasfilename(parent=self, defaultextension=".json",
+                                            filetypes=[("JSON", "*.json")], initialfile="ghostwire-settings.json")
+        if path:
+            exported = ConfigManager(Path(path))
+            if not exported.save(self.settings):
+                messagebox.showerror("GhostWire", exported.last_error or "", parent=self)
+
+    def import_settings(self) -> None:
+        path = filedialog.askopenfilename(parent=self, filetypes=[("JSON", "*.json")])
+        if not path:
+            return
+        try:
+            source = Path(path)
+            if source.stat().st_size > 256 * 1024:
+                raise ValueError(self.ui.t("tools.invalid_settings"))
+            raw = json.loads(source.read_text(encoding="utf-8-sig"))
+            if not isinstance(raw, dict):
+                raise ValueError(self.ui.t("tools.invalid_settings"))
+        except (OSError, ValueError, RecursionError) as exc:
+            messagebox.showerror("GhostWire", str(exc), parent=self)
+            return
+        self._preview_settings(raw)
+
+    def reset_selected_settings(self) -> None:
+        self._preview_settings(Settings().to_dict(), reset=True)
+
+    def _preview_settings(self, raw: dict, *, reset: bool = False) -> None:
+        current = self.settings.to_dict()
+        candidate = Settings.from_dict({**current, **raw}).to_dict()
+        changes = {key: value for key, value in candidate.items()
+                   if key != "theme" and key in raw and current[key] != value}
+        if changes:
+            self._with_modal(lambda: self.wait_window(SettingsTransferDialog(self, changes, reset=reset)))
+        else:
+            self.show_toast(self.ui.t("tools.no_changes"))
+
+    def apply_imported_settings(self, changes: dict) -> bool:
+        candidate = Settings.from_dict({**self.settings.to_dict(), **changes})
+        candidate.hotkey = canonical(parse_combo(candidate.hotkey))
+        candidate.stop_hotkey = canonical(parse_combo(candidate.stop_hotkey))
+        if candidate.hotkey and candidate.hotkey == candidate.stop_hotkey:
+            self.show_toast(self.ui.t("hotkey.conflict"), "warning")
+            return False
+        if self.controller.is_active and not self.controller.stop("settings"):
+            return False
+        try:
+            self._config.backup()
+        except OSError as exc:
+            self.show_toast(self.ui.t("error.config", error=str(exc)), "error")
+            return False
+        if not self._config.save(candidate):
+            self.show_toast(self.ui.t("error.config", error=self._config.last_error or ""), "error")
+            return False
+        self.settings = candidate
+        self._rebuild_network(self._make_network())
+        self.controller.apply_settings(candidate)
+        self._hotkeys.set_combo(candidate.hotkey)
+        self._hotkeys.set_stop_combo(candidate.stop_hotkey, self._on_stop_hotkey)
+        self._hotkeys.set_strict(candidate.strict_hotkey)
+        self._hotkeys.set_enabled(candidate.hotkey_enabled)
+        self._apply_topmost(candidate.always_on_top)
+        self.ui.i18n.set_language(candidate.language)
+        self._retranslate()
+        self.show_toast(self.ui.t("settings.saved"), "success")
+        return True
+
     # -------------------------------------------------------------- language
     def set_language(self, code: str) -> None:
         if not self._i18n.set_language(code):
@@ -790,16 +1183,24 @@ class GhostWireApp(ctk.CTk):
     # ------------------------------------------------------------------ events
     def _on_controller_event(self, event: tuple[str, dict[str, Any]]) -> None:
         kind, payload = event
+        simulated = self.controller.network.name == "null"
         if kind == "activated":
+            self.history.begin(self.controller.network)
+            self._last_network_error = ""
             self.show_toast(
-                self.ui.t("toast.activated", mode=self.ui.t(f"mode.{payload.get('mode', 'freeze')}")),
+                self.ui.t("toast.simulation_started" if simulated else "toast.activated",
+                          mode=self.ui.t(f"mode.{payload.get('mode', 'freeze')}")),
                 "success",
             )
-        elif kind == "deactivated" and payload.get("reason") not in {"auto", "module"}:
-            self.show_toast(self.ui.t("toast.deactivated"), "info")
+        elif kind == "deactivated":
+            reason = str(payload.get("reason", "manual"))
+            self.history.finish(self.controller.network, self.controller.mode.value, reason)
+            if reason not in {"auto", "module", "shutdown"}:
+                self.show_toast(self.ui.t("toast.simulation_stopped" if simulated else "toast.deactivated"), "info")
         elif kind == "auto_stopped":
             self.show_toast(self.ui.t("toast.auto_stopped"), "warning")
         elif kind == "error":
+            self._last_network_error = str(payload.get("code", "generic"))
             self.show_toast(self._network_error_text(payload), "error")
         self._refresh_views()
 
@@ -871,6 +1272,7 @@ class GhostWireApp(ctk.CTk):
     def _tick(self) -> None:
         try:
             self.controller.tick()
+            self.history.sample(self.controller.network)
             self._check_packet_flow()
             if self._mini:
                 self._refresh_mini()
@@ -881,34 +1283,29 @@ class GhostWireApp(ctk.CTk):
         self.after(250, self._tick)
 
     # ---------------------------------------------------------------- updates
-    def _auto_update_check(self) -> None:
+    def _package_type(self) -> str:
         if not getattr(sys, "frozen", False):
-            self._update_state = "source_only"
-            self._refresh_views()
-            return
-        if updates.helper_path() is None:
-            self._update_state = "portable"
-            self._refresh_views()
-            return
-        if self.settings.auto_update:
+            return "source"
+        directory = Path(sys.executable).parent
+        try:
+            if installed_manifest(directory):
+                return "installed"
+        except (OSError, ValueError):
+            LOG.debug("Could not read the installation manifest", exc_info=True)
+        return "portable"
+
+    def _auto_update_check(self) -> None:
+        if getattr(sys, "frozen", False) and self.settings.auto_update:
             self.check_updates(manual=False)
 
     def check_updates(self, manual: bool = True) -> None:
-        if not getattr(sys, "frozen", False):
-            self._update_state = "source_only"
-            self._refresh_views()
-            return
-        if updates.helper_path() is None:
-            self._update_state = "portable"
-            self._refresh_views()
-            return
         if self._update_busy:
             return
         self._update_busy = True
         self._update_state = "checking"
         self._update_error = ""
         self._refresh_views()
-        threading.Thread(target=self._update_worker, args=(manual,), daemon=True).start()
+        threading.Thread(target=self._update_worker, args=(manual,), name="ghostwire-update-check", daemon=True).start()
 
     def _update_worker(self, manual: bool) -> None:
         try:
@@ -916,164 +1313,164 @@ class GhostWireApp(ctk.CTk):
         except Exception as exc:  # noqa: BLE001
             self.post(lambda error=str(exc): self._update_checked(None, error, manual))
             return
-        self.post(lambda: self._update_checked(info, "", manual))
+        installable = False
+        if info and info.has_package and self._package_type() == "installed":
+            try:
+                installable = updates.is_signed(Path(sys.executable))
+            except updates.UpdateError:
+                LOG.warning("Automatic update signature preflight failed", exc_info=True)
+        self.post(lambda: self._update_checked(info, "", manual, installable))
 
-    def _update_checked(self, info, error: str, manual: bool) -> None:
+    def _update_checked(self, info, error: str, manual: bool, installable: bool = False) -> None:
         self._update_busy = False
+        self._update_info = info
+        self._update_path = None
+        self._can_install_update = installable
         if error:
             self._update_state = "error"
             self._update_error = error
-            self._refresh_views()
-            return
-        if info is None:
-            LOG.info("update check: already up to date (%s)", self.VERSION)
-            self._update_info = None
+        elif info is None:
             self._update_state = "latest"
-            self._refresh_views()
-            return
-        LOG.info("update available: %s", info.version)
-        self._update_info = info
-        self._update_path = None
-        self._update_state = "available"
+        elif installable:
+            self._update_state = "available"
+        else:
+            self._update_state = "manual"
         self._refresh_views()
-        if self.settings.auto_update:
-            self._begin_download(auto_apply=False)
-        elif manual:
+        if info and installable and self.settings.auto_download:
+            self._begin_download()
+        elif info and manual:
             self.show_toast(self.ui.t("update.available", version=info.version), "info")
 
-    def _begin_download(self, auto_apply: bool = False) -> None:
-        if self._update_busy or self._update_info is None:
+    def _begin_download(self) -> None:
+        if self._update_busy or not self._can_install_update or self._update_info is None:
             return
         self._update_busy = True
         self._update_state = "downloading"
         self._update_percent = 0
-        self._update_apply_after_download = auto_apply
         self._refresh_views()
-        threading.Thread(
-            target=self._download_worker, args=(self._update_info,), daemon=True
-        ).start()
+        threading.Thread(target=self._download_worker, args=(self._update_info,),
+                         name="ghostwire-update-download", daemon=True).start()
 
-    def _download_worker(self, info) -> None:  # noqa: ANN001
+    def _download_worker(self, info) -> None:
+        path = None
         try:
             path = updates.download_update(info, progress=self._update_progress)
             updates.verify_publisher(Path(sys.executable), path)
         except Exception as exc:  # noqa: BLE001
+            if path is not None:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    LOG.warning("Could not remove the rejected update package", exc_info=True)
             self.post(lambda error=str(exc): self._download_done(None, error))
-            return
-        self.post(lambda: self._download_done(path, ""))
+        else:
+            self.post(lambda: self._download_done(path, ""))
 
     def _update_progress(self, percent: int) -> None:
         self.post(lambda: self._set_update_progress(percent))
 
     def _set_update_progress(self, percent: int) -> None:
-        self._update_percent = max(0, min(100, int(percent)))
-        self._refresh_views()
+        if self._update_percent != percent:
+            self._update_percent = percent
+            self._refresh_views()
 
-    def _download_done(self, path, error: str) -> None:  # noqa: ANN001
+    def _download_done(self, path, error: str) -> None:
         self._update_busy = False
         if error:
-            self._update_state = "error"
+            self._update_state = "download_error"
             self._update_error = error
-            self._refresh_views()
-            return
-        LOG.info("update downloaded: %s", path)
-        self._update_path = path
-        self._update_state = "ready"
-        self._update_percent = 100
+        else:
+            self._update_path = path
+            self._update_state = "ready"
+            self._update_percent = 100
+            self.show_toast(self.ui.t("update.ready", version=self._update_info.version), "success")
         self._refresh_views()
-        if self._update_info is not None:
-            self.show_toast(
-                self.ui.t("update.ready", version=self._update_info.version), "success"
-            )
-        if self._update_apply_after_download:
-            self._update_apply_after_download = False
-            self.after(400, self.restart_for_update)
 
     def set_auto_update(self, enabled: bool) -> None:
         self.settings.auto_update = bool(enabled)
         self._save()
         self._refresh_views()
+
+    def set_auto_download(self, enabled: bool) -> None:
+        self.settings.auto_download = bool(enabled)
+        self._save()
         if enabled and self._update_state == "available":
-            self._begin_download(auto_apply=False)
+            self._begin_download()
+        self._refresh_views()
 
     def update_snapshot(self) -> dict[str, object]:
         info = self._update_info
         version = info.version if info else ""
         state = self._update_state
-        texts = {
-            "idle": self.ui.t("update.idle"),
-            "source_only": self.ui.t("update.source_only"),
-            "portable": self.ui.t("update.portable"),
-            "checking": self.ui.t("update.checking"),
-            "latest": self.ui.t("update.latest", version=self.VERSION),
-            "available": self.ui.t("update.available", version=version),
-            "downloading": self.ui.t(
-                "update.downloading", version=version, percent=self._update_percent
-            ),
-            "ready": self.ui.t("update.ready", version=version),
-            "error": self.ui.t("update.error", error=self._update_error),
-        }
-        action = ""
-        if state == "available" and not self.settings.auto_update:
-            action = "download"
-        elif state == "ready":
-            action = "restart"
+        key = state
+        if state == "manual" and self._package_type() == "installed":
+            if info and info.has_package:
+                key = "unsigned"
+        text = self.ui.t(f"update.{key}", version=self.VERSION if state == "latest" else version,
+                         error=self._update_error, percent=self._update_percent)
         return {
             "state": state,
-            "text": texts.get(state, texts["idle"]),
-            "action": action,
+            "text": text,
+            "action": {"available": "download", "ready": "restart"}.get(state, ""),
             "busy": self._update_busy,
-            "version": version,
+            "notes": info.notes if info else "",
+            "release_url": info.release_url if info else "",
         }
 
+    def open_release(self) -> None:
+        url = self._update_info.release_url if self._update_info else f"{updates.RELEASES}/latest"
+        webbrowser.open(url)
+
     def update_action(self) -> None:
-        snapshot = self.update_snapshot()
-        if snapshot["action"] == "download":
-            self._begin_download(auto_apply=True)
-        elif snapshot["action"] == "restart":
+        if self._update_state == "available":
+            self._begin_download()
+        elif self._update_state == "ready":
             self.restart_for_update()
 
     def restart_for_update(self) -> None:
-        if self._update_state == "available" and self._update_path is None:
-            self._begin_download(auto_apply=True)
+        if self._update_busy or self._update_path is None or self._update_info is None:
             return
-        if self._update_path is not None:
-            self._apply_update(restart=True)
+        if self.controller.is_active and not self.controller.stop("update"):
+            return
+        self._pending_start = None
+        self._update_busy = True
+        self._update_state = "installing"
+        self._refresh_views()
+        path, info = self._update_path, self._update_info
 
-    def _apply_update(self, restart: bool) -> None:
-        if not getattr(sys, "frozen", False) or self._update_path is None or self._update_info is None:
-            self.show_toast(self.ui.t("update.helper_missing"), "error")
-            return
-        try:
-            updates.launch_helper(self._update_path, self._update_info, restart=restart)
-        except updates.UpdateError as exc:
-            self.show_toast(self.ui.t("update.error", error=str(exc)), "error")
-            return
-        LOG.info("handing over to updater (restart=%s)", restart)
-        self._updating = True
-        self._on_close()
+        def apply() -> None:
+            try:
+                updates.launch_installer(path, info)
+            except (updates.UpdateError, OSError) as exc:
+                self.post(lambda error=str(exc): finished(error))
+            else:
+                self.post(lambda: finished(""))
+
+        def finished(error: str) -> None:
+            self._update_busy = False
+            if error:
+                self._update_error = error
+                self._update_state = "install_error"
+                self._refresh_views()
+            else:
+                self._on_close()
+
+        threading.Thread(target=apply, name="ghostwire-update-install", daemon=True).start()
 
     # ---------------------------------------------------------------- persist
-    def _save(self) -> None:
-        if not self._config.save(self.settings):
-            self.show_toast(
-                self.ui.t("error.config", error=self._config.last_error or ""), "error"
-            )
+    def _save(self, settings: Settings | None = None) -> bool:
+        if self._config.save(self.settings if settings is None else settings):
+            return True
+        self.show_toast(self.ui.t("error.config", error=self._config.last_error or ""), "error")
+        return False
 
     def _on_close(self) -> None:
+        if self._update_busy and self._update_state == "installing":
+            return
+        if self.controller.is_active and not self.controller.stop("shutdown"):
+            return
+        self._pending_start = None
         try:
-            if (
-                not self._updating
-                and self._update_path is not None
-                and self._update_info is not None
-                and self._update_state == "ready"
-            ):
-                try:
-                    updates.launch_helper(self._update_path, self._update_info, restart=False)
-                except updates.UpdateError as exc:
-                    LOG.warning("Update was not applied: %s", exc)
-            if self.controller.is_active:
-                self.controller.stop("shutdown")
             self._hotkeys.stop()
             if Toast._active is not None:
                 Toast._active.destroy()

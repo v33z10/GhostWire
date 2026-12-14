@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Callable, Sequence
 
 import customtkinter as ctk
+from tkinter import Frame
 
 from locales import I18n
 from ui.icons import IconManager
@@ -239,12 +240,29 @@ class IconButton(ctk.CTkButton):
         )
         if tooltip:
             add_tooltip(self, ui, tooltip)
+        keyboard_button(self, ui.color("accent"))
 
     def set_icon(self, name: str, tint: str | None = None) -> None:
         self._icon_name = name
         if tint is not None:
             self._tint = tint
         self.configure(image=self._ui.icon(name, self._icon_size, self._tint or self._ui.color("text_muted")))
+
+
+def keyboard_button(button: ctk.CTkButton, focus_color: str) -> None:
+    Frame.configure(button, takefocus=lambda _path: str(int(button.cget("state") != "disabled")))
+    original_width = button.cget("border_width")
+    original_color = button.cget("border_color")
+    Frame.bind(button, "<FocusIn>", lambda _event: button.configure(border_width=2, border_color=focus_color), add="+")
+    Frame.bind(button, "<FocusOut>", lambda _event: button.configure(
+        border_width=original_width, border_color=original_color), add="+")
+
+    def invoke(_event):
+        button.invoke()
+        return "break"
+
+    Frame.bind(button, "<Return>", invoke, add="+")
+    Frame.bind(button, "<space>", invoke, add="+")
 
 
 class SegmentedControl(ctk.CTkFrame):
@@ -288,6 +306,7 @@ class SegmentedControl(ctk.CTkFrame):
                 command=lambda key=key: self._select(key, notify=True),
             )
             button.grid(row=0, column=column, padx=3, pady=3, sticky="ew")
+            keyboard_button(button, ui.color("accent"))
             self._buttons[key] = button
         self.restyle()
 
@@ -329,7 +348,7 @@ class SegmentedControl(ctk.CTkFrame):
 
 
 def mini_switch(master, ui: Ui, variable: ctk.BooleanVar, command: Callable[[], None] | None = None):
-    return ctk.CTkSwitch(
+    switch = ctk.CTkSwitch(
         master,
         text="",
         width=36,
@@ -346,6 +365,17 @@ def mini_switch(master, ui: Ui, variable: ctk.BooleanVar, command: Callable[[], 
         offvalue=False,
         variable=variable,
     )
+    Frame.configure(switch, takefocus=True)
+    Frame.bind(switch, "<FocusIn>", lambda _event: switch.configure(button_color=ui.color("accent_hover")), add="+")
+    Frame.bind(switch, "<FocusOut>", lambda _event: switch.configure(button_color=ui.color("switch_knob")), add="+")
+
+    def toggle(_event):
+        switch.toggle()
+        return "break"
+
+    Frame.bind(switch, "<space>", toggle, add="+")
+    Frame.bind(switch, "<Return>", toggle, add="+")
+    return switch
 
 
 class SwitchRow(ctk.CTkFrame):

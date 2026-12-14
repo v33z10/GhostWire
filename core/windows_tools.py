@@ -4,9 +4,32 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
+
+_launch_lock = threading.Lock()
+
+
+def wait_for_pid(pid: int, timeout_ms: int = 90_000) -> None:
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32]
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel.OpenProcess(0x00100000, False, pid)
+    if not handle:
+        error = ctypes.get_last_error()
+        if error == 87:
+            return
+        raise ctypes.WinError(error)
+    try:
+        if kernel.WaitForSingleObject(handle, timeout_ms) != 0:
+            raise OSError("The running GhostWire process did not close.")
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def ps_literal(value: str | Path) -> str:
@@ -15,11 +38,15 @@ def ps_literal(value: str | Path) -> str:
     return f"'{escaped}'"
 
 
-def powershell_command(script: str) -> list[str]:
+def windows_system_directory() -> Path:
     directory = ctypes.create_unicode_buffer(32768)
     if not 0 < ctypes.windll.kernel32.GetSystemDirectoryW(directory, len(directory)) < len(directory):
         raise OSError("Could not locate the Windows system directory.")
-    executable = Path(directory.value) / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return Path(directory.value)
+
+
+def powershell_command(script: str) -> list[str]:
+    executable = windows_system_directory() / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     preamble = """
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -32,18 +59,48 @@ $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
     return [str(executable), "-NoProfile", "-NonInteractive", "-EncodedCommand", command.decode("ascii")]
 
 
+def start_executable(command: list[str], **kwargs) -> subprocess.Popen:
+    bundle = getattr(sys, "_MEIPASS", None)
+    if not bundle:
+        return subprocess.Popen(command, **kwargs)
+    with _launch_lock:
+        set_dll_directory = ctypes.windll.kernel32.SetDllDirectoryW
+        set_dll_directory.argtypes = [ctypes.c_wchar_p]
+        set_dll_directory(None)
+        try:
+            return subprocess.Popen(command, **kwargs)
+        finally:
+            set_dll_directory(bundle)
+
+
+def start_frozen_executable(command: list[str], **kwargs) -> subprocess.Popen:
+    return start_executable(command, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}, **kwargs)
+
+
+def inherit_destination_permissions(path: Path, *, tree: bool = False) -> None:
+    """Apply the destination parent's ACL after moving private staged files."""
+    executable = windows_system_directory() / "icacls.exe"
+    arguments = [str(executable), str(path), "/reset", "/L", "/Q"]
+    if tree:
+        arguments.append("/T")
+    with start_executable(
+        arguments, cwd=executable.parent, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW,
+    ) as process:
+        try:
+            output, _ = process.communicate(timeout=90)
+        except subprocess.TimeoutExpired as exc:
+            process.kill()
+            process.communicate()
+            raise OSError(f"Windows timed out while applying inherited permissions to {path}.") from exc
+    if process.returncode:
+        detail = output.decode("oem", errors="replace").strip()
+        raise OSError(f"Could not inherit Windows permissions for {path}. {detail}")
+
+
 def start_powershell(script: str, **kwargs) -> subprocess.Popen:
     command = powershell_command(script)
-    bundle = getattr(sys, "_MEIPASS", None)
-    set_dll_directory = ctypes.windll.kernel32.SetDllDirectoryW
-    set_dll_directory.argtypes = [ctypes.c_wchar_p]
-    if bundle:
-        set_dll_directory(None)
-    try:
-        return subprocess.Popen(command, cwd=Path(command[0]).parent, creationflags=subprocess.CREATE_NO_WINDOW, **kwargs)
-    finally:
-        if bundle:
-            set_dll_directory(bundle)
+    return start_executable(command, cwd=Path(command[0]).parent, creationflags=subprocess.CREATE_NO_WINDOW, **kwargs)
 
 
 def run_powershell(script: str, *, timeout: float = 30) -> str:
@@ -60,6 +117,20 @@ def run_powershell(script: str, *, timeout: float = 30) -> str:
             detail = ""
         raise OSError(detail or f"PowerShell returned exit code {process.returncode}.")
     return stdout.decode("utf-8", "replace").strip()
+
+
+def launch_as_desktop_user(target: Path | str) -> None:
+    """Ask the interactive Explorer desktop to open a file or link."""
+    directory = str(target.parent) if isinstance(target, Path) else ""
+    run_powershell(f"""
+$shell = New-Object -ComObject Shell.Application
+$windows = $shell.Windows()
+$handle = 0
+$desktop = $windows.FindWindowSW(0, 0, 8, [ref]$handle, 1)
+if ($null -eq $desktop -or $handle -eq 0) {{ throw 'The Windows desktop is not available.' }}
+$desktop.Document.Application.ShellExecute({ps_literal(target)}, '',
+    {ps_literal(directory)}, 'open', 1)
+""")
 
 
 def remove_legacy_task(app: Path, *, allow_elevation: bool = True) -> None:

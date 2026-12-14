@@ -7,7 +7,7 @@ import threading
 from typing import Callable
 
 from .model import canonical, ordered_tokens
-from .vkmap import token_from_button, token_from_key
+from .vkmap import key_identity, token_from_button, token_from_key
 
 LOG = logging.getLogger(__name__)
 
@@ -29,7 +29,7 @@ class ComboRecorder:
         self._on_update = on_update or (lambda tokens: None)
         self._on_complete = on_complete or (lambda tokens: None)
         self._lock = threading.RLock()
-        self._held: set[str] = set()
+        self._held: set[int | str] = set()
         self._peak: set[str] = set()
         self._keyboard_listener = None
         self._mouse_listener = None
@@ -77,12 +77,12 @@ class ComboRecorder:
     def _on_key_press(self, key) -> None:  # noqa: ANN001
         token = token_from_key(key)
         if token:
-            self._press(token)
+            self._press(token, key_identity(key))
 
     def _on_key_release(self, key) -> None:  # noqa: ANN001
         token = token_from_key(key)
         if token:
-            self._release(token)
+            self._release(token, key_identity(key))
 
     def _on_click(self, _x: int, _y: int, button, pressed: bool) -> None:  # noqa: ANN001
         token = token_from_button(button)
@@ -93,16 +93,16 @@ class ComboRecorder:
         else:
             self._release(token)
 
-    def _press(self, token: str) -> None:
+    def _press(self, token: str, identity: int | None = None) -> None:
         with self._lock:
-            self._held.add(token)
+            self._held.add(token if identity is None else identity)
             self._peak.add(token)
             snapshot = ordered_tokens(self._peak)
         self._notify_update(snapshot)
 
-    def _release(self, token: str) -> None:
+    def _release(self, token: str, identity: int | None = None) -> None:
         with self._lock:
-            self._held.discard(token)
+            self._held.discard(token if identity is None else identity)
             finished = not self._held and bool(self._peak)
             snapshot = ordered_tokens(self._peak)
             if finished:

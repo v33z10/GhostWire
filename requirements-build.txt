@@ -1,0 +1,16 @@
+# Windows x64, Python 3.15. Release and CI environment.
+altgraph==0.17.5
+customtkinter==6.0.0
+darkdetect==0.8.0
+packaging==26.4
+pefile==2024.8.26
+pillow==13.0.0
+psutil==7.2.2
+pydivert==4.0.1
+pygame-ce==2.5.8
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+pynput==1.8.2
+pywin32-ctypes==0.2.3
+setuptools==84.2.1
+six==1.17.0

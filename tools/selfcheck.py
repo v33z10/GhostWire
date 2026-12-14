@@ -20,6 +20,7 @@ import re
 import socket
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import types
@@ -36,6 +37,7 @@ from core.controller import Controller  # noqa: E402
 from core.models import Mode  # noqa: E402
 from core.network.base import NetworkError, NetworkModule  # noqa: E402
 from core.network.null_module import NullNetworkModule  # noqa: E402
+from core.network.packet_profile import PROFILE_SECONDS, PacketSizeProfile  # noqa: E402
 from core.network.process_module import ProcessUdpNetworkModule, build_udp_filter  # noqa: E402
 from core.network.udp_table import (  # noqa: E402
     list_udp_endpoints,
@@ -223,8 +225,8 @@ def test_updates() -> None:
         {"name": "GhostWire-1.4.0.exe", "browser_download_url": "app"},
     ]
     chosen = updates.select_asset(assets, "1.4.0")
-    check("portable asset selected", chosen and chosen["browser_download_url"] == "app")
-    check("setup asset ignored", updates.select_asset(assets[:1], "1.4.0") is None)
+    check("setup asset selected", chosen and chosen["browser_download_url"] == "setup")
+    check("portable asset ignored", updates.select_asset(assets[2:], "1.4.0") is None)
 
 
 def test_config() -> None:
@@ -586,15 +588,13 @@ def test_process_loop() -> None:
             opened.append(self.filter)
             return self
 
-        def recv(self, timeout=None):
-            if self.closed:
-                raise RuntimeError("handle closed")
-            try:
-                return received.get(timeout=timeout if timeout is not None else 0.05)
-            except queue_module.Empty:
-                if timeout is not None:
-                    raise TimeoutError() from None
-                return self.recv()
+        def recv(self):
+            while not self.closed:
+                try:
+                    return received.get(timeout=0.01)
+                except queue_module.Empty:
+                    continue
+            raise RuntimeError("handle closed")
 
         def send(self, packet) -> None:  # noqa: ANN001
             sent.append(packet)
@@ -611,11 +611,11 @@ def test_process_loop() -> None:
     original = (
         process_module.is_admin,
         process_module.pids_for_processes,
-        process_module.ports_for_pids,
+        process_module.port_ownership,
     )
     process_module.is_admin = lambda: True
     process_module.pids_for_processes = lambda names: {4242}
-    process_module.ports_for_pids = lambda pids: {5000}
+    process_module.port_ownership = lambda pids: ({5000}, {5000})
 
     module = process_module.ProcessUdpNetworkModule(["fake-game.exe"])
     try:
@@ -651,7 +651,7 @@ def test_process_loop() -> None:
             check("start/stop cycle", cycle_ms < 900, f"{cycle_ms:.0f} ms")
     finally:
         module.deactivate()
-        process_module.is_admin, process_module.pids_for_processes, process_module.ports_for_pids = original
+        process_module.is_admin, process_module.pids_for_processes, process_module.port_ownership = original
         sys.modules.pop("pydivert", None)
 
 
@@ -667,11 +667,11 @@ def test_real_driver() -> None:
     original = (
         process_module.is_admin,
         process_module.pids_for_processes,
-        process_module.ports_for_pids,
+        process_module.port_ownership,
     )
     process_module.is_admin = lambda: True
     process_module.pids_for_processes = lambda names: {os.getpid()}
-    process_module.ports_for_pids = lambda pids: {65123}
+    process_module.port_ownership = lambda pids: ({65123}, {65123})
     module = process_module.ProcessUdpNetworkModule(["python.exe"])
     try:
         try:
@@ -682,7 +682,7 @@ def test_real_driver() -> None:
         finally:
             module.deactivate()
     finally:
-        process_module.is_admin, process_module.pids_for_processes, process_module.ports_for_pids = original
+        process_module.is_admin, process_module.pids_for_processes, process_module.port_ownership = original
 
 
 EMOJI_RE = re.compile(
@@ -711,13 +711,17 @@ def test_ui() -> None:
 
     from ui.app import GhostWireApp
     from ui.dialogs import AdminDialog, HotkeyDialog, ProcessPickerDialog
+    from ui.dialogs.tools_dialog import HistoryDialog, MaintenanceDialog
+    from ui.dialogs.traffic_lab import TrafficLabDialog
+    from unittest.mock import patch
 
     errors: list[str] = []
     tkinter.Tk.report_callback_exception = lambda t, v, tb: errors.append(
         "".join(traceback.format_exception(t, v, tb))
     )
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
+        os.environ["APPDATA"] = tmp
         os.environ["GHOSTWIRE_CONFIG"] = str(Path(tmp) / "config.json")
         os.environ["GHOSTWIRE_NO_ELEVATE"] = "1"
         app = GhostWireApp()
@@ -741,7 +745,7 @@ def test_ui() -> None:
             check("10000 rejected by UI", app.settings.keepalive_size == 9999, str(app.settings.keepalive_size))
             app.set_keepalive_size("180")
             pump(3)
-            check("credits are readable", app.meta_label.cget("font").cget("size") >= 13)
+            check("author attribution", app.author_link.cget("text") == "by v33z10(vatrushki)")
             check("dashboard visible", app.dashboard.winfo_ismapped())
             check("status label", app.dashboard.status_label.cget("text") in {"IDLE", "ОЖИДАНИЕ"})
             check("keep-alive field", app.dashboard.keepalive_size_entry.get() == "180")
@@ -754,9 +758,88 @@ def test_ui() -> None:
             app.set_language("ru")
             pump()
             check("instant retranslation", app.dashboard.action_button.cget("text") == "Запустить")
+            profiler = app.dashboard.profile_button
+            check("translated profiler button", profiler.cget("text") == f"Замер ({PROFILE_SECONDS}с)")
             app.set_language("en")
             pump()
             check("switch back", app.dashboard.action_button.cget("text") == "Start")
+
+            app.set_keepalive_size("16")
+            release_profile = threading.Event()
+
+            def sample_profile(mode, on_started, *, minimum_threshold):
+                assert mode is app.controller.mode
+                assert minimum_threshold == 16
+                on_started(time.monotonic() + PROFILE_SECONDS)
+                if not release_profile.wait(3):
+                    raise TimeoutError("The UI did not finish checking the countdown.")
+                return PacketSizeProfile(96, 32, 12)
+
+            network = app.controller.network
+            with patch.object(app, "is_elevated", return_value=True), patch.object(
+                network, "profile_packet_size", side_effect=sample_profile
+            ):
+                profiler.invoke()
+                pump(4)
+                check("profiler counts down while disabled",
+                      profiler.cget("state") == "disabled" and profiler.cget("text") == f"{PROFILE_SECONDS}s...")
+                app.toggle_session()
+                check("filter start blocks during profiling", not app.is_starting and not app.controller.is_active)
+                release_profile.set()
+                pump(5)
+                check("profiler raises the threshold to cover regular signals",
+                      app.dashboard.keepalive_size_entry.get() == "32" and app._config.load().keepalive_size == 32)
+                check("profiler is enabled again", profiler.cget("state") == "normal")
+            for name, result, message in (
+                ("empty", PacketSizeProfile(0), app.ui.t("profiler.no_packets")),
+                ("no small payloads", PacketSizeProfile(96), app.ui.t("profiler.no_small_packets")),
+            ):
+                with patch.object(app, "is_elevated", return_value=True), patch.object(
+                    network, "profile_packet_size", return_value=result
+                ), patch.object(app, "show_toast") as notify:
+                    profiler.invoke()
+                    pump(5)
+                    check(f"{name} profile leaves the saved threshold and shows a notice",
+                          app.dashboard.keepalive_size_entry.get() == "32"
+                          and app._config.load().keepalive_size == 32
+                          and notify.call_args.args == (message, "info"))
+            for name, result, message in (
+                ("high bypass", PacketSizeProfile(6238, 48, 6032), "profiler.saved"),
+                ("fallback", PacketSizeProfile(96, 64, 5, fallback=True), "profiler.saved_fallback"),
+            ):
+                with patch.object(app, "is_elevated", return_value=True), patch.object(
+                    network, "profile_packet_size", return_value=result
+                ), patch.object(app, "show_toast") as notify:
+                    profiler.invoke()
+                    pump(5)
+                    check(f"{name} profile applies the threshold and reports the projected bypass",
+                          app.dashboard.keepalive_size_entry.get() == str(result.threshold)
+                          and app._config.load().keepalive_size == result.threshold
+                          and notify.call_args.args == (
+                              app.ui.t(message, threshold=result.threshold,
+                                       count=result.bypass_count, total=result.packet_count), "success"
+                          ))
+            suggestion = PacketSizeProfile(96, 64, 12, proposed_threshold=16, proposed_bypass_count=4)
+            with patch.object(app, "is_elevated", return_value=True), patch.object(
+                network, "profile_packet_size", return_value=suggestion
+            ), patch.object(app, "show_toast") as notify:
+                profiler.invoke()
+                pump(5)
+                check("a lower estimate displays its own projected bypass",
+                      app.dashboard.profile_suggestion_row.winfo_ismapped()
+                      and app.dashboard.profile_suggestion_label.cget("text")
+                      == app.ui.t("profiler.suggestion", threshold=16, count=4, total=96))
+                check("a lower estimate preserves the current threshold until applied",
+                      app.dashboard.keepalive_size_entry.get() == "64" and app._config.load().keepalive_size == 64)
+                app.dashboard.profile_apply_button.invoke()
+                pump(5)
+                check("applying the lower estimate saves the exact measured threshold",
+                      app.dashboard.keepalive_size_entry.get() == "16" and app._config.load().keepalive_size == 16
+                      and not app.dashboard.profile_suggestion_row.winfo_ismapped()
+                      and notify.call_args.args == (
+                          app.ui.t("profiler.saved", threshold=16, count=4, total=96), "success"
+                      ))
+            app.set_keepalive_size("180")
 
             app.set_mini(True)
             pump(10)
@@ -771,6 +854,13 @@ def test_ui() -> None:
             check("settings visible", app.settings_view.winfo_ismapped())
             check("language control synced", app.settings_view.language_control.get() == "EN")
             check("process field filled", "RobloxPlayerBeta" in app.settings_view.process_entry.get())
+            with patch("ui.app.os.startfile") as open_folder:
+                app.open_log_folder()
+                check("open logs uses the user log directory",
+                      open_folder.called and Path(open_folder.call_args.args[0]) == Path(tmp) / "GhostWire" / "logs")
+            with patch("ui.app.webbrowser.open") as open_author:
+                app.author_link.invoke()
+                check("author link opens the GitHub profile", open_author.call_args.args == ("https://github.com/v33z10",))
             app.show_view("control")
             pump()
 
@@ -795,7 +885,8 @@ def test_ui() -> None:
             original_request = app.request_elevation
             app.request_elevation = lambda quiet=False: called.append(quiet)
             try:
-                app._auto_request_admin()
+                with patch.object(app_module, "is_admin", return_value=False):
+                    app._auto_request_admin()
                 check("auto elevation requested", called == [True])
             finally:
                 app.request_elevation = original_request
@@ -803,13 +894,36 @@ def test_ui() -> None:
 
             app.set_network_module("null")
             pump(5)
+            manifest_path.write_text('{"always_admin": true}', encoding="utf-8")
+            with patch.object(app_module, "install_manifest", return_value=manifest_path), patch.object(
+                app_module, "is_admin", return_value=False
+            ), patch.dict(os.environ):
+                os.environ.pop("GHOSTWIRE_NO_ELEVATE", None)
+                requests = []
+                with patch.object(app, "request_elevation", side_effect=lambda quiet: requests.append(quiet)):
+                    app._auto_request_admin()
+                check("installed preference requests administrator approval", requests == [True])
             app.toggle_session()
             pump(10)
             check("session starts from UI", app.controller.is_active)
-            check("status shows ACTIVE", app.dashboard.status_label.cget("text") == "ACTIVE")
+            check("status identifies simulation", app.dashboard.status_label.cget("text") == "SIMULATION")
+            app.set_mode("teleport")
+            check("active hint follows mode", "Teleport" in app.dashboard.status_hint.cget("text"))
             app.toggle_session()
             pump(10)
             check("session stops from UI", not app.controller.is_active)
+            check("completed session recorded", app.history.records[-1].reason == "manual")
+
+            diagnostic = MaintenanceDialog(app)
+            pump(6)
+            check("diagnostics omits private paths", "GhostWire" not in diagnostic._report and "\\" not in diagnostic._report)
+            diagnostic.close()
+            pump(5)
+            history = HistoryDialog(app)
+            pump(7)
+            check("history graph contains actual samples", len(history._chart.find_all()) >= 5)
+            history.close()
+            pump(5)
 
             dialog = HotkeyDialog(app, app, ["ctrl"], on_saved=lambda combo: None)
             pump(10)
@@ -853,7 +967,62 @@ def test_ui() -> None:
             dialog.close()
             pump(4)
 
-            check("no callback errors", not errors, str(errors[:1])[:400])
+            import customtkinter as ctk
+
+            for scale in (1.25, 1.5, 2.0):
+                ctk.set_widget_scaling(scale)
+                ctk.set_window_scaling(scale)
+                pump(12)
+                right_edge = app.author_link.winfo_rootx() + app.author_link.winfo_width()
+                check(f"author link fits at {scale:.0%}", right_edge <= app.mini_button.winfo_rootx())
+            ctk.set_widget_scaling(1)
+            ctk.set_window_scaling(1)
+            pump(6)
+            if sys.platform == "win32":
+                app.geometry("+30000+30000")
+                pump(25)
+                check("window returns from outside the monitor", app.winfo_x() < 30000 and app.winfo_y() < 30000)
+
+            lab = TrafficLabDialog(app)
+            pump(10)
+            lab._use_preset(app.ui.t("lab.preset_variable"))
+            lab._key_mode.set(app.ui.t("lab.hold"))
+            lab._press(None)
+            pump(17)
+            check("UDP lab chart updates in its own window", lab._chart.winfo_ismapped() and bool(lab._samples))
+            check("UDP lab shows the per-packet payload in each direction",
+                  [lab._chart.master.grid_slaves(row=row, column=1)[0].cget("text") for row in (1, 2)]
+                  == [app.ui.t("lab.byte_count", size=size) for size in (64, 96)])
+            session = lab._session
+            check("UDP lab has a queue with the jitter preset", session is not None and session.stats.queued > 0)
+            if sys.platform == "win32":
+                hud = lab._hud
+                check("UDP lab HUD is visible", hud is not None and hud.winfo_viewable())
+                if hud is not None:
+                    user32.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                    user32.GetWindowLongW.restype = ctypes.c_long
+                    styles = user32.GetWindowLongW(int(hud.frame(), 0), -20)
+                    check("UDP lab HUD is layered, click-through and nonactivating",
+                          styles & 0x08080020 == 0x08080020, hex(styles))
+            lab._release(None)
+            check("UDP lab Hold releases the queue and closes the HUD",
+                  lab._session is None and lab._hud is None and session is not None and session.stats.released > 0)
+            lab._name.insert(0, "Local test")
+            lab._save_profile()
+            check("UDP lab saves a named profile", app._config.load().lab_profiles.get("Local test", {}).get("jitter") == 200)
+            seconds = lab._fields["seconds"]
+            seconds.delete(0, "end")
+            seconds.insert(0, "1")
+            lab._key_mode.set(app.ui.t("lab.toggle"))
+            lab._press(None)
+            lab._press(None)
+            lab._release(None)
+            check("UDP lab Toggle ignores repeats and survives key release", lab._session is not None)
+            pump(55)
+            check("UDP lab stops automatically", lab._session is None and lab._status.cget("text") == app.ui.t("lab.timeout"))
+            lab.close()
+            pump(12)
+            check("no callback errors", not errors, str(errors[:1])[-1400:])
         finally:
             try:
                 app._on_close()
@@ -868,22 +1037,70 @@ def test_installer_ui() -> None:
 
     import customtkinter as ctk
 
+    from core import uninstall
     from installer import installer
+
+    def children(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from children(child)
 
     mainloop = ctk.CTk.mainloop
 
-    def inspect_window(root) -> None:
-        def verify() -> None:
-            check("installer window is visible", root.state() == "normal" and root.winfo_viewable())
-            for callback in root.tk.splitlist(root.tk.call("after", "info")):
-                root.after_cancel(callback)
-            root.destroy()
+    def close(root) -> None:
+        for callback in root.tk.splitlist(root.tk.call("after", "info")):
+            root.after_cancel(callback)
+        root.destroy()
 
-        root.after(300, verify)
-        mainloop(root)
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp) / "old-install"
+        directory.mkdir()
+        manifest = directory / "install.json"
+        manifest.write_text('{"version":"1.5.4","always_admin":false,"installed_at":"2026-12-01T10:00:00"}')
+        (directory / "GhostWire.exe").write_bytes(b"fixture")
+        settings = directory / "config.json"
+        settings.write_text("{}")
 
-    with patch.object(ctk.CTk, "mainloop", inspect_window):
-        installer.gui_main(installer.parse_args([]))
+        def inspect_window(root) -> None:
+            deadline = time.monotonic() + 4
+
+            def verify_removed() -> None:
+                if manifest.exists() and time.monotonic() < deadline:
+                    root.after(100, verify_removed)
+                    return
+                check("installer Remove preserves the old settings", not manifest.exists() and settings.is_file())
+                close(root)
+
+            def verify() -> None:
+                check("installer window is visible", root.state() == "normal" and root.winfo_viewable())
+                widgets = list(children(root))
+                check("installer removes the old administrator option", not any(
+                    isinstance(widget, ctk.CTkCheckBox) and widget.cget("text") in {
+                        "Запрашивать права администратора при запуске",
+                        "Request administrator rights when GhostWire opens",
+                    } for widget in widgets
+                ))
+                check("installer offers to reinstall an existing copy", any(
+                    isinstance(widget, ctk.CTkButton) and widget.cget("text") in {"Reinstall", "Переустановить"}
+                    for widget in widgets
+                ))
+                remove = next((widget for widget in widgets if isinstance(widget, ctk.CTkButton)
+                               and widget.cget("text") in {"Remove", "Удалить"}), None)
+                check("installer has a Remove button", remove is not None)
+                if remove is not None:
+                    remove.invoke()
+                root.after(100, verify_removed)
+
+            root.after(300, verify)
+            mainloop(root)
+
+        with patch.object(ctk.CTk, "mainloop", inspect_window), patch(
+            "tkinter.messagebox.askyesno", return_value=True
+        ), patch("tkinter.messagebox.showerror") as error, patch.object(
+            uninstall, "remove_legacy_task"
+        ), patch.object(uninstall, "remove_registration"):
+            installer.gui_main(installer.parse_args(["--dir", str(directory)]))
+        check("installer Remove reported no error", not error.called)
 
 
 def main() -> int:

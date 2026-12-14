@@ -3,10 +3,29 @@
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
 from pathlib import Path
 from uuid import UUID
 
 APP_USER_MODEL_ID = "v33z10.GhostWire"
+
+
+def window_work_area(x: int, y: int, width: int, height: int) -> tuple[int, int, int, int]:
+    """Return the usable desktop rectangle nearest the supplied window."""
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("monitor", wintypes.RECT),
+                    ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+    user = ctypes.windll.user32
+    user.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
+    user.MonitorFromRect.restype = wintypes.HANDLE
+    user.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
+    rect = wintypes.RECT(x, y, x + width, y + height)
+    monitor = user.MonitorFromRect(ctypes.byref(rect), 2)
+    info = MonitorInfo(ctypes.sizeof(MonitorInfo))
+    if not monitor or not user.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        raise ctypes.WinError()
+    return info.work.left, info.work.top, info.work.right, info.work.bottom
 
 _Guid = ctypes.c_char * 16
 _IID_PROPERTY_STORE = _Guid.from_buffer_copy(UUID("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99").bytes_le)

@@ -60,13 +60,17 @@ def token_from_vk(vk: int | None) -> str | None:
     return None
 
 
+def key_identity(key) -> int | None:
+    vk = getattr(key, "vk", None)
+    if vk is None:
+        vk = getattr(getattr(key, "value", None), "vk", None)
+    return vk
+
+
 def token_from_key(key) -> str | None:  # noqa: ANN001 - pynput type is optional
     """Convert a ``pynput`` keyboard event to a token."""
     try:
-        vk = getattr(key, "vk", None)
-        if vk is None:
-            value = getattr(key, "value", None)
-            vk = getattr(value, "vk", None)
+        vk = key_identity(key)
         token = token_from_vk(vk)
         if token:
             return token

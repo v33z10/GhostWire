@@ -1,4 +1,4 @@
-"""GhostWire per-user Windows installer."""
+"""GhostWire Windows installer."""
 
 from __future__ import annotations
 
@@ -6,19 +6,32 @@ import argparse
 import ctypes
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import traceback
 import winreg
+import webbrowser
 from contextlib import ExitStack
 from pathlib import Path
 
 from config.paths import log_dir
+from core.installed_launch import (
+    managed_install_dir,
+    pause_installed_launch,
+    prepare_managed_directory,
+    register_installed_launch,
+    secure_program_file_owners,
+    start_installed_launch,
+)
 from core.install_files import (
     APP_EXE,
     HELPER_EXE,
+    HELPER_RUNTIME,
     INSTALL_FILES,
     MANIFEST,
     RUNTIME_DIRS,
@@ -26,23 +39,31 @@ from core.install_files import (
     UNINSTALL_KEY,
     check_file,
     check_runtime,
+    ensure_app_closed,
+    helper_runtime_complete,
     install_directory,
     installation_lock,
     installed_manifest,
     installed_runtimes,
-    launch_uninstall_cleanup,
     owns_shortcut,
+    read_install_manifest,
 )
 from core.windows_shell import set_shortcut_app_id
-from core.windows_tools import ps_literal, remove_legacy_task, run_powershell
-
-if __package__:
-    from .version import VERSION
-else:
-    from version import VERSION
+from core.platform import is_admin
+from core.windows_tools import (
+    inherit_destination_permissions,
+    launch_as_desktop_user,
+    ps_literal,
+    remove_legacy_task,
+    run_powershell,
+    start_frozen_executable,
+    wait_for_pid,
+)
+from core.uninstall import desktop_dir, remove_owned_files, start_menu_dir
+from core.version import AUTHOR, AUTHOR_URL, VERSION
 
 APP_NAME = "GhostWire"
-PUBLISHER = "v33z10"
+PUBLISHER = AUTHOR
 
 BASE = Path(__file__).resolve().parent
 PROJECT = BASE.parent
@@ -71,32 +92,37 @@ def resource(relative: str) -> Path:
     return PROJECT / relative
 
 
-def is_admin() -> bool:
-    try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except Exception:  # pragma: no cover
-        return False
-
-
 def default_install_dir() -> Path:
     local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
     return Path(local) / "Programs" / APP_NAME
 
 
-def writable_install_default() -> Path:
-    preferred = default_install_dir()
+def find_installation(*directories: Path) -> Path | None:
+    candidates = list(directories)
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as key:
-            installed = Path(winreg.QueryValueEx(key, "InstallLocation")[0])
-        if installed_manifest(installed):
-            return installed
+            candidates.append(Path(winreg.QueryValueEx(key, "InstallLocation")[0]))
     except (OSError, ValueError, TypeError):
         pass
+    preferred = default_install_dir()
+    candidates.extend((preferred, preferred.parent.parent / APP_NAME, Path.home() / APP_NAME))
+    for candidate in candidates:
+        try:
+            directory = install_directory(candidate)
+            if installed_manifest(directory):
+                return directory
+        except (OSError, ValueError):
+            continue
+    return None
 
+
+def writable_install_default() -> Path:
+    installed = find_installation()
+    if installed is not None:
+        return installed
+
+    preferred = default_install_dir()
     candidates = [preferred, preferred.parent.parent / APP_NAME, Path.home() / APP_NAME]
-    origin = os.environ.get("GHOSTWIRE_SETUP_ORIGIN")
-    if origin:
-        candidates.append(Path(origin) / f"{APP_NAME} Installed")
     for candidate in candidates:
         try:
             candidate = install_directory(candidate)
@@ -117,22 +143,6 @@ class InstallFolderAccessError(PermissionError):
     """Setup could not write to the requested installation folder."""
 
 
-def desktop_dir() -> Path:
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
-        ) as key:
-            return Path(winreg.QueryValueEx(key, "Desktop")[0])
-    except OSError:
-        return Path.home() / "Desktop"
-
-
-def start_menu_dir() -> Path:
-    appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-
-
 def create_shortcut(link: Path, target: Path) -> None:
     run_powershell(f"""
 $shell = New-Object -ComObject WScript.Shell
@@ -150,7 +160,7 @@ $shortcut.Save()
 
 
 # -------------------------------------------------------------------- registry
-def write_uninstall_entry(directory: Path, rollback: ExitStack) -> None:
+def write_uninstall_entry(directory: Path, rollback: ExitStack, previous: Path | None = None) -> None:
     target, uninstaller = directory / APP_EXE, directory / UNINSTALL_EXE
     command = subprocess.list2cmdline([str(uninstaller), "--uninstall", "--dir", str(directory)])
     values = {
@@ -158,7 +168,7 @@ def write_uninstall_entry(directory: Path, rollback: ExitStack) -> None:
         "DisplayVersion": VERSION,
         "Publisher": PUBLISHER,
         "InstallLocation": str(directory),
-        "DisplayIcon": str(target),
+        "DisplayIcon": f'"{target}",0',
         "UninstallString": command,
         "QuietUninstallString": command + " --silent",
         "NoModify": 1,
@@ -173,8 +183,11 @@ def write_uninstall_entry(directory: Path, rollback: ExitStack) -> None:
         rollback.callback(winreg.DeleteKey, registry, UNINSTALL_KEY)
     else:
         with key:
-            owner, _ = winreg.QueryValueEx(key, "InstallLocation")
-            if Path(owner) != directory:
+            try:
+                owner, _ = winreg.QueryValueEx(key, "InstallLocation")
+            except FileNotFoundError:
+                owner = None
+            if owner and Path(owner) not in (directory, previous) and find_installation(Path(owner)) == Path(owner):
                 raise ValueError(f"GhostWire is registered in another folder: {owner}")
         key = winreg.OpenKey(registry, UNINSTALL_KEY, access=access)
     with key:
@@ -202,17 +215,15 @@ def replace_install_file(
 ) -> None:
     exists = check_file(target)
     backup = staging / f"{target.name}.backup"
-    if exists:
-        shutil.copy2(target, backup)
-    if staged is None:
+    with ExitStack() as step:
         if exists:
-            target.unlink()
-    else:
-        os.replace(staged, target)
-    if exists:
-        rollback.callback(os.replace, backup, target)
-    elif staged is not None:
-        rollback.callback(target.unlink, missing_ok=True)
+            os.replace(target, backup)
+            step.callback(os.replace, backup, target)
+        if staged is not None:
+            os.replace(staged, target)
+            step.callback(target.unlink, missing_ok=True)
+            inherit_destination_permissions(target)
+        rollback.callback(step.pop_all().close)
 
 
 @installation_lock()
@@ -224,22 +235,42 @@ def install(
     launch: bool,
     registry: bool = True,
     allow_elevation: bool = True,
+    upgrade: bool = False,
+    managed: bool = False,
+    progress=None,
 ) -> list[str]:
-    payload = payload_dir()
+    report = progress or (lambda _stage: None)
+    report("prepare")
+    payload = verify_payload()
     app_source, helper_source = payload / APP_EXE, payload / HELPER_EXE
-    if not app_source.is_file() or not helper_source.is_file():
-        raise RuntimeError("Installer payload is incomplete.")
 
     try:
-        directory = install_directory(install_dir)
-        directory.mkdir(parents=True, exist_ok=True)
+        source = install_directory(install_dir)
+        directory = install_directory(managed_install_dir()) if managed else source
+        previous = read_install_manifest(directory)
+        legacy = source if source != directory else None
+        if legacy is not None and not installed_manifest(legacy):
+            raise ValueError("An existing GhostWire installation could not be verified in the requested folder.")
+        if upgrade and (not (legacy or previous) or not check_file(source / APP_EXE)):
+            raise ValueError("The installed GhostWire folder could not be verified.")
+        if managed:
+            prepare_managed_directory(directory)
+        else:
+            directory.mkdir(parents=True, exist_ok=True)
     except PermissionError as exc:
         raise InstallFolderAccessError(str(install_dir)) from exc
     file_exists = [check_file(directory / name) for name in INSTALL_FILES]
-    if any(file_exists) and not installed_manifest(directory):
+    if upgrade:
+        desktop = owns_shortcut(desktop_dir() / f"{APP_NAME}.lnk", source)
+        start_menu = owns_shortcut(start_menu_dir() / f"{APP_NAME}.lnk", source)
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as key:
+                location = winreg.QueryValueEx(key, "InstallLocation")[0]
+            registry = Path(location).resolve() == source
+        except FileNotFoundError:
+            registry = False
+    if any(file_exists) and previous is None:
         raise ValueError("This folder contains files with GhostWire's installer filenames. Choose an empty folder or the existing GhostWire installation.")
-    if not all(check_runtime(payload / name) for name in RUNTIME_DIRS):
-        raise RuntimeError("Installer payload is missing its runtime folders.")
     previous_runtimes = installed_runtimes(directory)
     if any(check_runtime(directory / name) and name not in previous_runtimes for name in RUNTIME_DIRS):
         raise ValueError("This folder contains another application runtime. Choose a separate folder for GhostWire.")
@@ -247,7 +278,13 @@ def install(
     target = directory / APP_EXE
     shortcuts = ((desktop_dir(), desktop), (start_menu_dir(), start_menu))
     warnings = []
-    with ExitStack() as temporary, ExitStack() as rollback:
+    with ExitStack() as temporary, ExitStack() as launch_pause, ExitStack() as rollback:
+        if managed:
+            launch_pause.enter_context(pause_installed_launch(target))
+        ensure_app_closed(directory)
+        if legacy is not None:
+            ensure_app_closed(legacy)
+        report("copy")
         try:
             stage = Path(temporary.enter_context(tempfile.TemporaryDirectory(prefix=".ghostwire-setup-", dir=directory)))
         except PermissionError as exc:
@@ -259,10 +296,10 @@ def install(
         manifest = {
             "product": APP_NAME,
             "version": VERSION,
-            "always_admin": False,
             "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "bundled_runtime": True,
         }
+        manifest.update({"scheduled_launch": True} if managed else {"always_admin": False})
         (stage / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
         shortcut_changes = {}
@@ -270,7 +307,7 @@ def install(
             link = folder / f"{APP_NAME}.lnk"
             try:
                 if check_file(link):
-                    if not owns_shortcut(link, directory):
+                    if not (owns_shortcut(link, directory) or legacy is not None and owns_shortcut(link, legacy)):
                         if enabled:
                             raise ValueError("a different shortcut already uses this name")
                         continue
@@ -290,7 +327,21 @@ def install(
                 warnings.append(f"{link}: {exc}")
 
         # Remove the old elevated entry before replacing any executables it can launch.
+        report("replace")
         remove_legacy_task(target, allow_elevation=allow_elevation)
+        if legacy is not None:
+            remove_legacy_task(legacy / APP_EXE, allow_elevation=False)
+            old_stage = Path(temporary.enter_context(
+                tempfile.TemporaryDirectory(prefix=".ghostwire-setup-", dir=legacy)
+            ))
+            for name in installed_runtimes(legacy):
+                current = legacy / name
+                if check_runtime(current):
+                    backup = old_stage / name
+                    current.rename(backup)
+                    rollback.callback(backup.rename, current)
+            for name in INSTALL_FILES:
+                replace_install_file(legacy / name, None, old_stage, rollback)
         for name in RUNTIME_DIRS:
             current, incoming, backup = directory / name, stage / name, stage / f"{name}.backup"
             if name in previous_runtimes and check_runtime(current):
@@ -298,30 +349,58 @@ def install(
                 rollback.callback(backup.rename, current)
             incoming.rename(current)
             rollback.callback(current.rename, incoming)
+            inherit_destination_permissions(current, tree=True)
         for name in INSTALL_FILES:
             replace_install_file(directory / name, stage / name, stage, rollback)
+        if managed:
+            secure_program_file_owners(directory, INSTALL_FILES + RUNTIME_DIRS)
         for link, (staged, link_stage) in shortcut_changes.items():
             try:
                 replace_install_file(link, staged, link_stage, rollback)
             except (OSError, ValueError) as exc:
                 warnings.append(f"{link}: {exc}")
         if registry:
+            report("register")
             with ExitStack() as registration_rollback:
                 try:
-                    write_uninstall_entry(directory, registration_rollback)
+                    write_uninstall_entry(directory, registration_rollback, legacy)
                 except PermissionError as exc:
                     registration_rollback.close()
                     warnings.append(f"Windows Settings ({directory / UNINSTALL_EXE}): {exc}")
                 else:
-                    registration_rollback.pop_all()
+                    rollback.callback(registration_rollback.pop_all().close)
+        if managed:
+            report("launch_task")
+            register_installed_launch(target)
         rollback.pop_all()
 
-    if launch and not is_admin():
+    if legacy is not None:
         try:
-            subprocess.Popen([str(target)], cwd=directory, close_fds=True)
-        except OSError as exc:
+            legacy.rmdir()
+        except OSError:
+            pass
+    if launch:
+        try:
+            if managed:
+                start_installed_launch(target)
+            elif is_admin():
+                launch_as_desktop_user(target)
+            else:
+                start_frozen_executable([str(target)], cwd=directory, close_fds=True)
+        except (OSError, subprocess.SubprocessError) as exc:
             warnings.append(f"{target}: {exc}")
     return warnings
+
+
+def verify_payload() -> Path:
+    payload = payload_dir()
+    if not all(check_file(payload / name) for name in (APP_EXE, HELPER_EXE)):
+        raise RuntimeError("Installer payload is incomplete.")
+    if not all(check_runtime(payload / name) for name in RUNTIME_DIRS):
+        raise RuntimeError("Installer payload is missing its runtime folders.")
+    if not helper_runtime_complete(payload / HELPER_RUNTIME):
+        raise RuntimeError("Installer payload contains an incomplete uninstaller runtime.")
+    return payload
 
 
 # ------------------------------------------------------------------------- CLI
@@ -334,9 +413,26 @@ def parse_args(argv: list[str]) -> dict:
     parser.add_argument("--no-startmenu", dest="startmenu", action="store_false")
     parser.add_argument("--no-launch", dest="launch", action="store_false")
     parser.add_argument("--no-registry", dest="registry", action="store_false")
+    parser.add_argument("--upgrade", action="store_true")
+    parser.add_argument("--remove", action="store_true")
+    parser.add_argument("--wait-pid", type=int)
     options = vars(parser.parse_args(argv))
+    options["managed"] = getattr(sys, "frozen", False)
+    if options["remove"] and (
+        not options["silent"] or options["dir"] is None or options["upgrade"] or options["auto_install"]
+        or options["wait_pid"] is not None
+    ):
+        raise argparse.ArgumentError(None, "Removal requires --silent and an explicit --dir.")
+    if options["upgrade"] or options["wait_pid"] is not None:
+        if not (options["upgrade"] and options["silent"] and options["dir"]
+                and 0 < (options["wait_pid"] or 0) <= 0xFFFFFFFF):
+            raise argparse.ArgumentError(None, "An upgrade requires --silent, --dir and a valid --wait-pid.")
     if options["dir"] is None:
-        options["dir"] = writable_install_default()
+        if options["managed"]:
+            target = managed_install_dir()
+            options["dir"] = find_installation(target) or target
+        else:
+            options["dir"] = writable_install_default()
     return options
 
 
@@ -353,14 +449,16 @@ def log_install_issue(detail: str) -> None:
 
 
 def log_install_error(error: Exception) -> None:
-    detail = f"Install failed: {error}"
-    if isinstance(error, InstallFolderAccessError) and error.__cause__ is not None:
-        detail += f" ({error.__cause__})"
-    log_install_issue(detail)
+    log_install_issue("Install failed\n" + "".join(traceback.format_exception(error)).rstrip())
 
 
 def silent_main(options: dict) -> int:
     try:
+        if options["remove"]:
+            remove_owned_files(install_directory(options["dir"]), allow_elevation=False)
+            return 0
+        if options["upgrade"]:
+            wait_for_pid(options["wait_pid"])
         warnings = install(
             options["dir"],
             desktop=options["desktop"],
@@ -368,9 +466,14 @@ def silent_main(options: dict) -> int:
             launch=options["launch"],
             registry=options["registry"],
             allow_elevation=False,
+            upgrade=options["upgrade"],
+            managed=options["managed"],
         )
     except Exception as exc:  # noqa: BLE001
-        log_install_error(exc)
+        if options["remove"]:
+            log_install_issue(f"Uninstall failed: {exc}")
+        else:
+            log_install_error(exc)
         return 1
     for warning in warnings:
         log_install_issue(f"Setup warning: {warning}")
@@ -381,12 +484,17 @@ def silent_main(options: dict) -> int:
 # -------------------------------------------------------------------------- UI
 def gui_main(options: dict) -> int:
     import customtkinter as ctk
-    from tkinter import filedialog, messagebox
+    from tkinter import Frame, filedialog, messagebox
 
     language = "ru" if (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x19 else "en"
     strings = {
         "en": {
-            "subtitle": f"Version {VERSION}  ·  by {PUBLISHER}",
+            "subtitle": f"Version {VERSION}  ·  by {AUTHOR}",
+            "prepare": "Checking installation folder…",
+            "copy": "Copying program files…",
+            "replace": "Updating installed files…",
+            "register": "Registering with Windows…",
+            "launch_task": "Setting up administrator launch…",
             "folder": "Install folder",
             "browse": "Browse",
             "options": "Installation options",
@@ -395,18 +503,28 @@ def gui_main(options: dict) -> int:
             "launch": "Launch GhostWire after installation",
             "taskbar": "Windows does not allow apps to pin themselves. After installation: Start Menu → right-click GhostWire → Pin to taskbar.",
             "install": "Install",
+            "reinstall": "Reinstall",
             "remove": "Remove",
             "installing": "Installing...",
+            "reinstalling": "Reinstalling...",
+            "previous": "Previous installation: {path}",
             "done": "Installed successfully.",
             "done_with_warnings": "GhostWire was installed with warnings",
             "not_installed": "GhostWire is not installed in this folder.",
             "confirm_remove": "Remove GhostWire and its shortcuts? Your settings will be kept.",
             "remove_failed": "Uninstall failed",
+            "removing": "Removing GhostWire files and shortcuts…",
+            "removed": "GhostWire was removed. Your settings were kept.",
             "failed": "Install failed",
-            "folder_access": "Windows won't let Setup write to this folder:\n{path}\n\nChoose another folder with Browse.",
+            "folder_access": "Windows won't let Setup write to this folder:\n{path}",
         },
         "ru": {
-            "subtitle": f"Версия {VERSION}  ·  от {PUBLISHER}",
+            "subtitle": f"Версия {VERSION}  ·  by {AUTHOR}",
+            "prepare": "Проверяем папку установки…",
+            "copy": "Копируем файлы программы…",
+            "replace": "Заменяем файлы в папке установки…",
+            "register": "Регистрируем приложение в Windows…",
+            "launch_task": "Настраиваем запуск с правами администратора…",
             "folder": "Папка установки",
             "browse": "Обзор",
             "options": "Параметры установки",
@@ -415,15 +533,20 @@ def gui_main(options: dict) -> int:
             "launch": "Запустить GhostWire после установки",
             "taskbar": "Windows не разрешает программам закреплять себя. После установки: Пуск → ПКМ по GhostWire → Закрепить на панели задач.",
             "install": "Установить",
+            "reinstall": "Переустановить",
             "remove": "Удалить",
             "installing": "Установка...",
+            "reinstalling": "Переустановка...",
+            "previous": "Предыдущая установка: {path}",
             "done": "Установлено.",
             "done_with_warnings": "GhostWire установлен с предупреждениями",
             "not_installed": "GhostWire не установлен в этой папке.",
             "confirm_remove": "Удалить GhostWire и его ярлыки? Настройки будут сохранены.",
             "remove_failed": "Ошибка удаления",
+            "removing": "Удаляем файлы и ярлыки GhostWire…",
+            "removed": "GhostWire удалён. Настройки сохранены.",
             "failed": "Ошибка установки",
-            "folder_access": "Windows запретила запись в эту папку:\n{path}\n\nНажмите «Обзор» и выберите другую папку.",
+            "folder_access": "Windows запретила запись в эту папку:\n{path}",
         },
     }[language]
     ctk.set_appearance_mode("dark")
@@ -470,13 +593,30 @@ def gui_main(options: dict) -> int:
         font=title_font,
         anchor="w",
     ).pack(anchor="w")
-    ctk.CTkLabel(
+    author_link = ctk.CTkLabel(
         text_header,
         text=strings["subtitle"],
-        text_color=MUTED,
+        text_color=ACCENT,
         font=secondary_font,
         anchor="w",
-    ).pack(anchor="w")
+        cursor="hand2",
+    )
+    author_link.pack(anchor="w")
+    Frame.configure(author_link, takefocus=True)
+
+    def open_author(_event) -> None:
+        try:
+            if is_admin():
+                launch_as_desktop_user(AUTHOR_URL)
+            else:
+                webbrowser.open(AUTHOR_URL)
+        except (OSError, subprocess.SubprocessError) as error:
+            messagebox.showwarning("GitHub", f"{AUTHOR_URL}\n{error}", parent=root)
+
+    author_link.bind("<Button-1>", open_author)
+    Frame.bind(author_link, "<Return>", open_author)
+    Frame.bind(author_link, "<FocusIn>", lambda _event: author_link.configure(text_color=TEXT))
+    Frame.bind(author_link, "<FocusOut>", lambda _event: author_link.configure(text_color=ACCENT))
 
     folder_card = ctk.CTkFrame(
         outer, fg_color=SURFACE, corner_radius=12, border_width=1, border_color=BORDER
@@ -493,7 +633,9 @@ def gui_main(options: dict) -> int:
     ).pack(anchor="w")
     path_row = ctk.CTkFrame(folder_body, fg_color="transparent")
     path_row.pack(fill="x", pady=(4, 0))
-    path_var = ctk.StringVar(value=str(options["dir"]))
+    managed = options["managed"]
+    destination = managed_install_dir() if managed else options["dir"]
+    path_var = ctk.StringVar(value=str(destination))
     entry = ctk.CTkEntry(
         path_row,
         textvariable=path_var,
@@ -511,7 +653,7 @@ def gui_main(options: dict) -> int:
         if chosen:
             path_var.set(chosen)
 
-    ctk.CTkButton(
+    browse_button = ctk.CTkButton(
         path_row,
         text=strings["browse"],
         width=116,
@@ -522,7 +664,14 @@ def gui_main(options: dict) -> int:
         text_color=TEXT,
         font=body_font,
         command=browse,
-    ).pack(side="left", padx=(8, 0))
+    )
+    if managed:
+        entry.configure(state="readonly")
+        if options["dir"] != destination:
+            ctk.CTkLabel(folder_body, text=strings["previous"].format(path=options["dir"]), text_color=MUTED,
+                         font=secondary_font, wraplength=560, justify="left").pack(anchor="w", pady=(4, 0))
+    else:
+        browse_button.pack(side="left", padx=(8, 0))
 
     options_card = ctk.CTkFrame(
         outer, fg_color=SURFACE, corner_radius=12, border_width=1, border_color=BORDER
@@ -540,7 +689,7 @@ def gui_main(options: dict) -> int:
 
     desktop_var = ctk.BooleanVar(value=options["desktop"])
     start_var = ctk.BooleanVar(value=options["startmenu"])
-    launch_var = ctk.BooleanVar(value=options["launch"] and not is_admin())
+    launch_var = ctk.BooleanVar(value=options["launch"])
 
     def checkbox(text: str, variable):
         return ctk.CTkCheckBox(
@@ -604,7 +753,7 @@ def gui_main(options: dict) -> int:
     install_button = ctk.CTkButton(
         buttons,
         text=strings["install"],
-        width=158,
+        width=190,
         height=46,
         corner_radius=9,
         fg_color=ACCENT,
@@ -615,11 +764,25 @@ def gui_main(options: dict) -> int:
     )
     install_button.pack(side="right")
 
+    def selected_directory() -> Path:
+        return options["dir"] if managed else Path(path_var.get().strip())
+
+    def selected_is_installed() -> bool:
+        try:
+            return installed_manifest(install_directory(selected_directory()))
+        except (OSError, ValueError):
+            return False
+
+    def update_buttons(*_args) -> None:
+        if installing:
+            return
+        installed = selected_is_installed()
+        install_button.configure(text=strings["reinstall" if installed else "install"], state="normal")
+        remove_button.configure(state="normal" if installed else "disabled")
+
     def do_remove() -> None:
         try:
-            if is_admin():
-                raise OSError("Open the setup with standard privileges to remove GhostWire.")
-            install_dir = install_directory(Path(path_var.get()))
+            install_dir = install_directory(selected_directory())
             valid = installed_manifest(install_dir)
         except (OSError, ValueError) as exc:
             messagebox.showerror(strings["remove_failed"], str(exc), parent=root)
@@ -629,32 +792,32 @@ def gui_main(options: dict) -> int:
             return
         if not messagebox.askyesno("GhostWire", strings["confirm_remove"], parent=root):
             return
-        try:
-            launch_uninstall_cleanup(payload_dir() / HELPER_EXE, install_dir, silent=False)
-            root.destroy()
-        except (OSError, ValueError) as exc:
-            messagebox.showerror(strings["remove_failed"], str(exc), parent=root)
 
-    def do_install() -> None:
-        install_button.configure(state="disabled")
-        remove_button.configure(state="disabled")
-        status.configure(text=strings["installing"], text_color=MUTED)
-        root.update_idletasks()
-        try:
-            warnings = install(
-                Path(path_var.get()),
-                desktop=desktop_var.get(),
-                start_menu=start_var.get(),
-                launch=launch_var.get(),
-                registry=options["registry"],
-            )
-        except Exception as exc:  # noqa: BLE001
-            log_install_error(exc)
-            status.configure(text=strings["failed"], text_color=DANGER)
-            install_button.configure(state="normal")
-            remove_button.configure(state="normal")
-            detail = strings["folder_access"].format(path=exc) if isinstance(exc, InstallFolderAccessError) else str(exc)
-            messagebox.showerror(strings["failed"], detail, parent=root)
+        def remove(_progress) -> list[str]:
+            remove_owned_files(install_dir, allow_elevation=False)
+            return []
+
+        run_operation(remove, removing=True)
+
+    events: queue.SimpleQueue[tuple[str, object]] = queue.SimpleQueue()
+    installing = False
+
+    def finish_install(warnings, error, removing: bool) -> None:
+        nonlocal installing
+        if error is not None:
+            installing = False
+            if removing:
+                log_install_issue(f"Uninstall failed: {error}")
+            else:
+                log_install_error(error)
+            title = strings["remove_failed" if removing else "failed"]
+            status.configure(text=title, text_color=DANGER)
+            entry.configure(state="readonly" if managed else "normal")
+            if not managed:
+                browse_button.configure(state="normal")
+            update_buttons()
+            detail = strings["folder_access"].format(path=error) if isinstance(error, InstallFolderAccessError) else str(error)
+            messagebox.showerror(title, detail, parent=root)
             return
         if warnings:
             for warning in warnings:
@@ -662,24 +825,98 @@ def gui_main(options: dict) -> int:
             status.configure(text=strings["done_with_warnings"], text_color=MUTED)
             messagebox.showwarning(strings["done_with_warnings"], "\n\n".join(warnings), parent=root)
         else:
-            status.configure(text=strings["done"], text_color=SUCCESS)
+            status.configure(text=strings["removed" if removing else "done"], text_color=SUCCESS)
         root.update_idletasks()
         root.after(900, root.destroy)
 
+    def check_install(removing: bool) -> None:
+        while not events.empty():
+            event, value = events.get_nowait()
+            if event == "stage":
+                status.configure(text=strings[value], text_color=MUTED)
+            else:
+                warnings, error = value
+                finish_install(warnings, error, removing)
+                return
+        root.after(50, check_install, removing)
+
+    def run_operation(operation, *, removing: bool = False, reinstalling: bool = False) -> None:
+        nonlocal installing
+        if installing:
+            return
+        installing = True
+        install_button.configure(state="disabled")
+        remove_button.configure(state="disabled")
+        entry.configure(state="disabled")
+        browse_button.configure(state="disabled")
+        stage = "removing" if removing else "reinstalling" if reinstalling else "installing"
+        status.configure(text=strings[stage], text_color=MUTED)
+
+        def worker() -> None:
+            try:
+                warnings = operation(lambda stage: events.put(("stage", stage)))
+            except Exception as exc:  # noqa: BLE001
+                events.put(("done", ([], exc)))
+            else:
+                events.put(("done", (warnings, None)))
+
+        try:
+            threading.Thread(target=worker, name="ghostwire-setup", daemon=True).start()
+        except RuntimeError as exc:
+            finish_install([], exc, removing)
+            return
+        root.after(50, check_install, removing)
+
+    def do_install() -> None:
+        directory = selected_directory()
+        arguments = {
+            "desktop": desktop_var.get(), "start_menu": start_var.get(),
+            "launch": launch_var.get(), "registry": options["registry"],
+            "managed": managed, "allow_elevation": not managed,
+        }
+        run_operation(lambda progress: install(directory, **arguments, progress=progress),
+                      reinstalling=selected_is_installed())
+
+    update_buttons()
+    path_var.trace_add("write", update_buttons)
+    root.protocol("WM_DELETE_WINDOW", lambda: None if installing else root.destroy())
     root.update_idletasks()
     required_height = round(root.winfo_reqheight() / root._get_window_scaling())
     root.minsize(660, required_height)
-    root.geometry(f"720x{max(515, required_height)}")
+    root.geometry(f"720x{max(475, required_height)}")
     if options["auto_install"]:
         root.after(150, do_install)
     root.mainloop()
     return 0
 
 
+def check_packaged_runtime() -> int:
+    """Check that the frozen installer can load its GUI and find its payload."""
+    try:
+        import tkinter
+
+        import customtkinter
+        from PIL import Image
+
+        verify_payload()
+        tkinter.Tcl().eval("info patchlevel")
+        customtkinter.get_appearance_mode()
+        with Image.open(resource("assets/app.png")) as logo:
+            logo.verify()
+    except Exception as exc:
+        log_install_issue(f"Installer runtime check failed: {exc}")
+        return 1
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--check-runtime"]:
+        return check_packaged_runtime()
+    if getattr(sys, "frozen", False) and not is_admin():
+        return 740
     try:
         options = parse_args(sys.argv[1:])
-    except argparse.ArgumentError as exc:
+    except (argparse.ArgumentError, OSError, ValueError) as exc:
         log_install_error(exc)
         return 2
     if options["silent"]:

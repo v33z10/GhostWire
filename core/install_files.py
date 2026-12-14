@@ -12,8 +12,12 @@ import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
-from .windows_tools import ps_literal, run_powershell
+import psutil
+
+from .windows_tools import ps_literal, run_powershell, start_frozen_executable
+from .installed_launch import prepare_managed_directory
 
 APP_EXE = "GhostWire.exe"
 HELPER_EXE = "GhostWireHelper.exe"
@@ -67,7 +71,7 @@ def check_file(path: Path) -> bool:
 
 def install_directory(path: Path) -> Path:
     path = path.expanduser()
-    if not path.is_absolute():
+    if not path.is_absolute() or path.drive.startswith("\\\\"):
         raise ValueError("Select an absolute folder for GhostWire.")
     resolved = path.resolve()
     if resolved != path or resolved == resolved.parent or resolved.drive.startswith("\\\\"):
@@ -88,6 +92,10 @@ def check_runtime(path: Path) -> bool:
     return True
 
 
+def helper_runtime_complete(runtime: Path) -> bool:
+    return check_runtime(runtime) and all(check_file(runtime / name) for name in ("_socket.pyd", "base_library.zip"))
+
+
 def read_install_manifest(directory: Path) -> dict | None:
     path = directory / MANIFEST
     if not check_file(path):
@@ -99,15 +107,13 @@ def read_install_manifest(directory: Path) -> dict | None:
     if not isinstance(manifest, dict):
         return None
     # Versions through 1.5.3 wrote the same fields without a product identifier.
-    fields = {"version", "always_admin", "installed_at"}
-    legacy = set(manifest) == fields
+    legacy = set(manifest) == {"version", "always_admin", "installed_at"}
     valid = (
         (legacy or manifest.get("product") == "GhostWire")
-        and fields.issubset(manifest)
-        and isinstance(manifest["always_admin"], bool)
-        and isinstance(manifest["version"], str)
+        and (manifest.get("scheduled_launch") is True or isinstance(manifest.get("always_admin"), bool))
+        and isinstance(manifest.get("version"), str)
         and re.fullmatch(r"\d+(?:\.\d+){2}", manifest["version"]) is not None
-        and isinstance(manifest["installed_at"], str)
+        and isinstance(manifest.get("installed_at"), str)
         and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", manifest["installed_at"]) is not None
     )
     return manifest if valid else None
@@ -120,6 +126,16 @@ def installed_manifest(directory: Path) -> bool:
 def installed_runtimes(directory: Path) -> tuple[str, ...]:
     manifest = read_install_manifest(directory)
     return RUNTIME_DIRS if manifest and manifest.get("bundled_runtime") is True else ()
+
+
+def ensure_app_closed(directory: Path) -> None:
+    target = directory / APP_EXE
+    for process in psutil.process_iter(("name", "exe")):
+        name = process.info["name"] or ""
+        if name.casefold() == APP_EXE.casefold():
+            path = process.info["exe"]
+            if not path or Path(path) == target:
+                raise OSError("Close GhostWire before continuing. Закройте GhostWire перед продолжением.")
 
 
 def owns_shortcut(link: Path, directory: Path) -> bool:
@@ -135,21 +151,26 @@ if ($link.TargetPath -in @({ps_literal(directory / APP_EXE)}, {ps_literal(direct
     return result == "GHOSTWIRE"
 
 
-def launch_uninstall_cleanup(executable: Path, directory: Path, silent: bool) -> None:
-    try:
-        staging = tempfile.mkdtemp(prefix="GhostWire-uninstall-", dir=directory.parent)
-    except OSError:
-        staging = tempfile.mkdtemp(prefix="GhostWire-uninstall-")
-    temp = Path(staging) / UNINSTALL_EXE
+def launch_uninstall_cleanup(executable: Path, directory: Path, silent: bool, *, managed: bool = False) -> None:
+    runtime = executable.parent / HELPER_RUNTIME
+    if not helper_runtime_complete(runtime):
+        raise OSError("GhostWire's uninstaller runtime is incomplete. Use Remove in GhostWire Setup.")
+    if managed:
+        staging = directory.parent / f"GhostWire-uninstall-{uuid4().hex}"
+        prepare_managed_directory(staging)
+    else:
+        try:
+            staging = Path(tempfile.mkdtemp(prefix="GhostWire-uninstall-", dir=directory.parent))
+        except OSError:
+            staging = Path(tempfile.mkdtemp(prefix="GhostWire-uninstall-"))
+    temp = staging / UNINSTALL_EXE
     try:
         shutil.copy2(executable, temp)
-        runtime = executable.parent / HELPER_RUNTIME
-        if check_runtime(runtime):
-            shutil.copytree(runtime, temp.parent / HELPER_RUNTIME)
+        shutil.copytree(runtime, temp.parent / HELPER_RUNTIME)
         args = [str(temp), "--uninstall", "--cleanup", "--dir", str(directory), "--pid", str(os.getpid())]
         if silent:
             args.append("--silent")
-        subprocess.Popen(args, cwd=temp.parent, creationflags=subprocess.CREATE_NO_WINDOW, close_fds=True)
+        start_frozen_executable(args, cwd=temp.parent, creationflags=subprocess.CREATE_NO_WINDOW, close_fds=True)
     except (OSError, ValueError):
         shutil.rmtree(temp.parent)
         raise

@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import faulthandler
 import logging
+import subprocess
 import sys
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from config.paths import log_dir, state_dir
+from core.installed_launch import managed_install_dir, start_installed_launch
+from core.platform import is_admin
 from core.windows_shell import set_process_app_id
 
 LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
@@ -68,6 +72,23 @@ def _acquire_instance_lock():
 
 
 def main() -> int:
+    if sys.platform == "win32" and getattr(sys, "frozen", False) and not is_admin():
+        import ctypes
+
+        executable = Path(sys.executable)
+        try:
+            if executable.parent == managed_install_dir():
+                start_installed_launch(executable)
+                return 0
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            russian = (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x19
+            message = (
+                "Не удалось запустить GhostWire. Переустановите программу из своей учётной записи администратора."
+                if russian else
+                "GhostWire could not start. Reinstall it from your Windows administrator account."
+            )
+            ctypes.windll.user32.MessageBoxW(None, f"{message}\n\n{exc}", "GhostWire", 0x10)
+            return 1
     _configure_logging()
     log = logging.getLogger("ghostwire")
     if sys.platform == "win32":

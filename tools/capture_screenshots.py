@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -19,16 +21,16 @@ from ui.app import GhostWireApp  # noqa: E402
 
 
 def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="ghostwire-screenshots-") as directory, patch.dict(
+        os.environ, APPDATA=directory, GHOSTWIRE_CONFIG=str(Path(directory) / "config.json"),
+        GHOSTWIRE_NO_ELEVATE="1",
+    ):
+        capture()
+
+
+def capture() -> None:
     docs = ROOT / "docs"
     docs.mkdir(exist_ok=True)
-    for stale in docs.glob("screenshot-*.png"):
-        stale.unlink()
-
-    os.environ["GHOSTWIRE_NO_ELEVATE"] = "1"
-    os.environ["GHOSTWIRE_CONFIG"] = str(ROOT / "docs" / ".capture-config.json")
-    config_path = ROOT / "docs" / ".capture-config.json"
-    if config_path.exists():
-        config_path.unlink()
     app = GhostWireApp()
     app.attributes("-topmost", True)
 
@@ -74,17 +76,20 @@ def main() -> None:
     dialog.close()
     pump(10)
 
-    dialog = ProcessPickerDialog(app, app, on_picked=lambda name: None)
-    dialog.attributes("-topmost", True)
-    pump(25)
-    shot("screenshot-dialog-process.png", dialog)
-    dialog.close()
+    demo = [
+        {"name": "LocalUdpTest.exe", "pids": {4288}, "sockets": 3},
+        {"name": "GhostWire.exe", "pids": {6120}, "sockets": 2},
+        {"name": "NetworkMonitor.exe", "pids": {6816, 6820}, "sockets": 2},
+    ]
+    with patch("ui.dialogs.process_dialog.udp_process_summary", return_value=demo):
+        dialog = ProcessPickerDialog(app, app, on_picked=lambda name: None)
+        dialog.attributes("-topmost", True)
+        pump(25)
+        shot("screenshot-dialog-process.png", dialog)
+        dialog.close()
     pump(10)
 
     app._on_close()
-    if config_path.exists():
-        config_path.unlink()
-    os.environ.pop("GHOSTWIRE_CONFIG", None)
     print("done")
 
 

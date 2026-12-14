@@ -14,6 +14,17 @@ class UpdateError(RuntimeError):
     """A human-readable update failure."""
 
 
+def is_signed(executable: Path) -> bool:
+    script = f"""
+Import-Module -Name ([IO.Path]::Combine($env:PSModulePath, 'Microsoft.PowerShell.Security', 'Microsoft.PowerShell.Security.psd1'))
+if ((Get-AuthenticodeSignature -LiteralPath {ps_literal(executable)}).Status -eq 'Valid') {{ 'VERIFIED' }}
+"""
+    try:
+        return run_powershell(script) == "VERIFIED"
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise UpdateError("Windows could not verify the installed executable.") from exc
+
+
 def expected_sha256(value: str) -> str:
     match = re.fullmatch(r"sha256:([a-fA-F0-9]{64})", value.strip())
     if match is None:

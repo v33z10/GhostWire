@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Windows.Forms;
 
@@ -17,13 +19,21 @@ internal static class SetupLauncher
         string directory = null;
         try
         {
-            directory = ExtractSetup();
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+            {
+                if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+                    throw new UnauthorizedAccessException("Windows administrator approval is required to start Setup.");
+            }
+            directory = CreateStagingDirectory();
+            using (Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("GhostWire.Setup.zip"))
+            using (var archive = new ZipArchive(payload, ZipArchiveMode.Read))
+                archive.ExtractToDirectory(directory);
 
             var start = new ProcessStartInfo(Path.Combine(directory, "GhostWire-Setup.exe"));
             start.Arguments = string.Join(" ", Array.ConvertAll(args, QuoteArgument));
             start.WorkingDirectory = directory;
             start.UseShellExecute = false;
-            start.EnvironmentVariables["GHOSTWIRE_SETUP_ORIGIN"] = AppDomain.CurrentDomain.BaseDirectory;
+            start.EnvironmentVariables["PYINSTALLER_RESET_ENVIRONMENT"] = "1";
             using (Process setup = Process.Start(start))
             {
                 setup.WaitForExit();
@@ -42,49 +52,24 @@ internal static class SetupLauncher
         }
     }
 
-    private static string ExtractSetup()
+    private static string CreateStagingDirectory()
     {
-        string localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
-        if (string.IsNullOrWhiteSpace(localAppData))
-            localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        Func<string>[] roots = { () => localAppData, () => AppDomain.CurrentDomain.BaseDirectory, Path.GetTempPath };
-        Exception lastError = null;
-        foreach (Func<string> getRoot in roots)
-        {
-            string staging = null;
-            bool extracted = false;
-            try
-            {
-                string root = getRoot();
-                if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
-                    continue;
-                staging = Path.Combine(Path.GetFullPath(root), "GhostWire-Setup-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(staging);
-                using (Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("GhostWire.Setup.zip"))
-                using (var archive = new ZipArchive(payload, ZipArchiveMode.Read))
-                    archive.ExtractToDirectory(staging);
-                extracted = true;
-                return staging;
-            }
-            catch (IOException error)
-            {
-                lastError = error;
-            }
-            catch (UnauthorizedAccessException error)
-            {
-                lastError = error;
-            }
-            finally
-            {
-                if (!extracted)
-                    RemoveStaging(staging);
-            }
-        }
+        string root = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            throw new IOException("Windows ProgramData could not be located.");
 
-        string message = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru"
-            ? "Windows не разрешила распаковать установщик. Сохраните EXE в доступную для записи папку и запустите его оттуда."
-            : "Windows did not let Setup unpack its files. Save the EXE to a writable folder and run it from there.";
-        throw new IOException(message, lastError);
+        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var security = new DirectorySecurity();
+        security.SetOwner(admins);
+        security.SetAccessRuleProtection(true, false);
+        const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        security.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, inherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        security.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, inherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        string staging = Path.Combine(root, "GhostWire-Setup-" + Guid.NewGuid().ToString("N"));
+        return Directory.CreateDirectory(staging, security).FullName;
     }
 
     private static void RemoveStaging(string directory)

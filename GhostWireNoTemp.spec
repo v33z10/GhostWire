@@ -5,7 +5,7 @@ Build:
     python -m PyInstaller --noconfirm --clean GhostWireNoTemp.spec
 
 Output:
-    dist/GhostWire-1.5.4-NoTemp/GhostWire.exe
+    dist/GhostWire-<version>-NoTemp/GhostWire.exe
 """
 
 from pathlib import Path
@@ -14,7 +14,7 @@ from runpy import run_path
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 PROJECT = Path(SPECPATH)
-VERSION = run_path(str(PROJECT / "installer" / "version.py"))["VERSION"]
+VERSION = run_path(str(PROJECT / "core" / "version.py"))["VERSION"]
 
 datas = [
     (str(PROJECT / "assets"), "assets"),

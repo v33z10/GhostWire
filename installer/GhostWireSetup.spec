@@ -5,13 +5,13 @@ from runpy import run_path
 from PyInstaller.utils.hooks import collect_data_files
 
 PROJECT = Path(SPECPATH).parent
-VERSION = run_path(str(PROJECT / "installer" / "version.py"))["VERSION"]
+VERSION = run_path(str(PROJECT / "core" / "version.py"))["VERSION"]
 APP = PROJECT / "dist" / f"GhostWire-{VERSION}-NoTemp"
 HELPER = PROJECT / "dist" / "GhostWireHelper"
 
 a = Analysis(
     [str(PROJECT / "installer" / "installer.py")],
-    pathex=[str(PROJECT), str(PROJECT / "installer")],
+    pathex=[str(PROJECT)],
     binaries=[],
     datas=[
         (str(APP / "GhostWire.exe"), "payload"),
@@ -42,6 +42,8 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,
+    # The outer Setup launcher requests UAC. This component requires an
+    # elevated token for installation and removal, checked in main().
     disable_windowed_traceback=False,
     icon=str(PROJECT / "assets" / "app.ico"),
 )

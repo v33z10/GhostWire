@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.6.1
+
+- A running filter narrows to the remaining verified UDP ports when one of the selected sockets closes. The log records why a session stops when the target or its remaining ports disappear.
+- Added a 20-second UDP packet measurement beside Keep-Alive. It estimates a minimum threshold from small, regular packets. Directions without a regular signal use the most frequent eligible payload. A lower estimate can be applied from the result beside Keep-Alive.
+- Moved the UDP lab and its graph into Settings → Tools. The lab shows each probe's UDP payload size, received totals and time remaining.
+
+### Русский
+
+- Если один из выбранных UDP-сокетов закрывается, фильтрация продолжается на оставшихся проверенных портах. Журнал показывает причину остановки сессии, если целевой процесс или все его порты исчезли.
+- Рядом с Keep-Alive появился 20-секундный замер. Он оценивает минимальный порог по небольшим регулярным пакетам. В направлениях без регулярных пакетов он берёт самый частый подходящий размер полезной нагрузки. Меньшую оценку можно применить из результата под полем Keep-Alive.
+- Стенд UDP и его график доступны в «Настройки → Инструменты». Стенд показывает размер полезной нагрузки одного пакета, счётчики полученных пакетов и время до конца теста.
+
+## 1.6.0
+
+- Added a localhost UDP lab with independent inbound and outbound probes, configurable packet loss, delay and jitter, and a timed stop.
+- View live receive counts, payload bytes and delay queue activity in the lab. The control panel shows the lab graph for the latest run.
+- Use four built-in presets, save custom profiles, and choose Hold or Toggle for F8 inside the lab. The optional Windows Mini-HUD shows the remaining test time.
+
+### Русский
+
+- Добавлен стенд UDP на localhost. Входящие и исходящие тестовые потоки можно проверять отдельно, задавая процент потерь, задержку, джиттер и таймер авто-стопа.
+- Стенд показывает полученные пакеты, байты полезной нагрузки и состояние очереди. График последнего теста виден и в панели управления.
+- Доступны четыре готовых пресета и сохранение своих профилей. Клавиша F8 в окне стенда поддерживает удержание и переключение. Mini-HUD в Windows показывает время до конца теста.
+
+## 1.5.5
+
+- Setup applies the destination folder's Windows permissions to installed files, runtimes and shortcuts before completing. A permissions error rolls back the file being replaced.
+- Fixed an import error in the packaged Setup by sharing version and removal code outside the installer entry point. The release build now runs the packaged Setup and uninstaller before assembling the download.
+- Setup requires administrator approval before opening. Installed copies launch with administrator rights from the same Windows account without another prompt. Setup detects an existing copy and offers to reinstall it while preserving settings and logs.
+- Stop shuts down UDP capture, returns recent inbound updates within a shorter drain window, and confirms after the filter closes. Shared ports are excluded, coverage is visible and repeated reinjection failures end the capture.
+- Update installed copies with a complete verified Setup package. If the GitHub REST API is rate-limited, check public release files. Checking, downloading and installing have separate controls.
+- Added diagnostics, a local UDP test, session history with CSV export, an Open logs folder button, and settings import and selective reset.
+- Added process search, a Stop-only shortcut, a shortcut test, keyboard focus indicators, and window recovery across display changes.
+- The author link opens the GitHub profile of v33z10(vatrushki).
+
+### Русский
+
+- Установщик применяет права папки назначения к файлам, библиотекам и ярлыкам GhostWire. При ошибке применения прав заменяемый файл восстанавливается.
+- Исправлена ошибка импорта в собранном установщике. При сборке релиза запускаются готовые установщик и деинсталлятор, чтобы проверить загрузку модулей до упаковки.
+- Установщик требует подтверждения прав администратора при открытии. Установленная копия запускается с этими правами из той же учётной записи без повторного запроса. Для уже установленной программы появляется кнопка «Переустановить». Настройки и журналы сохраняются.
+- При остановке GhostWire прекращает перехват новых UDP-пакетов, возвращает недавние входящие пакеты и закрывает фильтр. Панель подтверждает остановку после закрытия фильтра. Общие порты исключаются, в панели виден охват. Повторные ошибки отправки останавливают перехват.
+- Установленная копия обновляется через полный проверенный установщик. При лимите GitHub API используются публичные файлы релиза. Проверкой, скачиванием и установкой можно управлять отдельно.
+- Добавлены диагностика, проверка UDP на localhost, история сессий с экспортом CSV, кнопка «Открыть папку логов», импорт и выборочный сброс настроек.
+- Добавлены поиск процессов, хоткей только для остановки, проверка хоткея, подсветка фокуса клавиатуры и восстановление положения окна при смене монитора.
+- Строка автора v33z10(vatrushki) открывает его профиль на GitHub.
+
 ## 1.5.4
 
 - The Windows taskbar uses GhostWire's icon and keeps dialogs attached to the main window when minimizing and restoring it.

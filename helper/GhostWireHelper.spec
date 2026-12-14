@@ -5,7 +5,7 @@ PROJECT = Path(SPECPATH).parent
 
 a = Analysis(
     [str(PROJECT / "helper" / "helper.py")],
-    pathex=[str(PROJECT), str(PROJECT / "helper")],
+    pathex=[str(PROJECT)],
     binaries=[],
     datas=[],
     hiddenimports=[],

@@ -50,12 +50,16 @@ class ConfigManager:
         try:
             raw = self._path.read_text(encoding="utf-8")
             data = json.loads(raw)
-        except (OSError, ValueError, RecursionError) as exc:
+        except OSError as exc:
+            self.last_error = str(exc)
+            return Settings()
+        except (ValueError, RecursionError) as exc:
             self.last_error = str(exc)
             self._quarantine()
             return Settings()
         if not isinstance(data, dict):
             self.last_error = "config root is not an object"
+            self._quarantine()
             return Settings()
         return Settings.from_dict(data)
 
@@ -87,7 +91,7 @@ class ConfigManager:
                     except OSError:
                         pass
             return True
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self.last_error = str(exc)
             return False
 
@@ -95,6 +99,22 @@ class ConfigManager:
         """Keep a broken file around for inspection instead of silently dropping it."""
         try:
             backup = self._path.with_suffix(".json.broken")
+            if backup.exists():
+                with tempfile.NamedTemporaryFile(
+                    dir=self._path.parent, prefix=self._path.name + ".", suffix=".broken", delete=False
+                ) as stream:
+                    backup = Path(stream.name)
             os.replace(self._path, backup)
-        except OSError:
-            pass
+        except OSError as exc:
+            self.last_error = f"{self.last_error}. {exc}"
+
+    def backup(self) -> Path | None:
+        if not self._path.is_file():
+            return None
+        with tempfile.NamedTemporaryFile(
+            dir=self._path.parent, prefix=self._path.name + ".", suffix=".backup", delete=False
+        ) as stream:
+            backup = Path(stream.name)
+            with self._path.open("rb") as source:
+                shutil.copyfileobj(source, stream)
+        return backup

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import customtkinter as ctk
 from tkinter import filedialog
 
+from hotkeys.model import ordered_tokens, parse_combo
 from ui.theme import SIZE_BODY, SIZE_SMALL, SIZE_TINY
 from ui.widgets import (
     Card,
@@ -15,6 +16,7 @@ from ui.widgets import (
     SwitchRow,
     TextBinder,
     Ui,
+    keyboard_button,
     mini_switch,
     section_title,
 )
@@ -61,6 +63,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self._build_traffic()
         self._build_hotkeys()
         self._build_sounds()
+        self._build_tools()
         self._build_updates()
         self._build_about()
         self.refresh()
@@ -281,6 +284,44 @@ class SettingsView(ctk.CTkScrollableFrame):
             hint_key="hotkey.strict_hint",
         )
         self.strict_switch.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        stop_row = ctk.CTkFrame(body, fg_color="transparent")
+        stop_row.grid(row=4, column=0, sticky="ew", pady=(7, 0))
+        stop_row.grid_columnconfigure(0, weight=1)
+        self.stop_hotkey_value = ctk.CTkLabel(stop_row, text="", anchor="w", font=ui.theme.font(SIZE_SMALL))
+        self.stop_hotkey_value.grid(row=0, column=0, sticky="w")
+        stop_record = IconButton(stop_row, ui, "stop", button_size=26, command=self.app.open_stop_hotkey_dialog,
+                                 tooltip=lambda: ui.t("hotkey.record_stop"))
+        stop_record.grid(row=0, column=1, sticky="e")
+        stop_clear = IconButton(stop_row, ui, "reset", button_size=26, command=self.app.reset_stop_hotkey,
+                                tooltip=lambda: ui.t("hotkey.reset"))
+        stop_clear.grid(row=0, column=2, sticky="e", padx=(2, 0))
+        self._tool_button(body, "hotkey.test", self.app.test_hotkey).grid(row=5, column=0, sticky="ew", pady=(6, 0))
+
+    def _tool_button(self, parent, key, command) -> ctk.CTkButton:
+        ui = self.ui
+        button = ctk.CTkButton(parent, text=ui.t(key), command=command, width=85, height=28,
+                               fg_color=ui.color("surface_alt"), text_color=ui.color("text"),
+                               hover_color=ui.color("surface_high"), font=ui.theme.font(SIZE_SMALL))
+        keyboard_button(button, ui.color("accent"))
+        self.texts.bind(button, key)
+        return button
+
+    def _build_tools(self) -> None:
+        ui = self.ui
+        body = self._card().content
+        for column in range(2):
+            body.grid_columnconfigure(column, weight=1, uniform="tools")
+        heading, title, _ = section_title(body, ui, "info", "tools.title")
+        heading.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self.texts.bind(title, "tools.title")
+        for index, (key, command) in enumerate((
+            ("tools.logs", self.app.open_log_folder), ("tools.diagnostics", self.app.open_diagnostics),
+            ("tools.history", self.app.open_history), ("tools.export", self.app.export_settings),
+            ("tools.import", self.app.import_settings), ("tools.reset", self.app.reset_selected_settings),
+            ("lab.title", self.app.open_traffic_lab),
+        )):
+            self._tool_button(body, key, command).grid(row=1 + index // 2, column=index % 2, sticky="ew",
+                                                       padx=(0, 3) if index % 2 == 0 else (3, 0), pady=(6, 0))
 
     # --------------------------------------------------------------- sounds
     def _build_sounds(self) -> None:
@@ -398,6 +439,9 @@ class SettingsView(ctk.CTkScrollableFrame):
             icon="reset",
         )
         self.update_switch.grid(row=2, column=0, sticky="ew")
+        self.download_switch = SwitchRow(body, ui, "update.auto_download", self.app.settings.auto_download,
+                                         command=self.app.set_auto_download)
+        self.download_switch.grid(row=3, column=0, sticky="ew")
 
         self.update_status = ctk.CTkLabel(
             body,
@@ -408,10 +452,10 @@ class SettingsView(ctk.CTkScrollableFrame):
             justify="left",
             wraplength=330,
         )
-        self.update_status.grid(row=3, column=0, sticky="ew", pady=(5, 4))
+        self.update_status.grid(row=4, column=0, sticky="ew", pady=(5, 4))
 
         buttons = ctk.CTkFrame(body, fg_color="transparent")
-        buttons.grid(row=4, column=0, sticky="ew")
+        buttons.grid(row=5, column=0, sticky="ew")
         buttons.grid_columnconfigure(1, weight=1)
         self.update_check_button = ctk.CTkButton(
             buttons,
@@ -425,6 +469,8 @@ class SettingsView(ctk.CTkScrollableFrame):
             command=lambda: self.app.check_updates(manual=True),
         )
         self.update_check_button.grid(row=0, column=0, sticky="w")
+        self.texts.bind(self.update_check_button, "update.check")
+        keyboard_button(self.update_check_button, ui.color("accent"))
         self.update_action_button = ctk.CTkButton(
             buttons,
             text="",
@@ -437,13 +483,22 @@ class SettingsView(ctk.CTkScrollableFrame):
             command=self.app.update_action,
         )
         self.update_action_button.grid(row=0, column=1, sticky="e")
+        keyboard_button(self.update_action_button, ui.color("text"))
         self.update_action_button.grid_remove()
+        self._release_button = self._tool_button(body, "update.release", self.app.open_release)
+        self._release_button.grid(row=6, column=0, sticky="ew", pady=(6, 0))
+        self._release_notes = ctk.CTkTextbox(body, height=105, wrap="word", fg_color=ui.color("surface_alt"),
+                                           font=ui.theme.font(SIZE_SMALL))
+        self._release_notes.grid(row=7, column=0, sticky="ew", pady=(6, 0))
+        self._release_notes.grid_remove()
+        self._displayed_notes = ""
 
     def _refresh_updates(self) -> None:
         ui = self.ui
         snapshot = self.app.update_snapshot()
         self._update_version.configure(text=ui.t("update.installed", version=self.app.VERSION))
         self.update_switch.set(self.app.settings.auto_update)
+        self.download_switch.set(self.app.settings.auto_download)
         self.update_status.configure(text=str(snapshot["text"]))
         state = str(snapshot["state"])
         color = {
@@ -452,6 +507,8 @@ class SettingsView(ctk.CTkScrollableFrame):
             "available": ui.color("accent"),
             "downloading": ui.color("accent"),
             "error": ui.color("danger"),
+            "download_error": ui.color("danger"),
+            "install_error": ui.color("danger"),
         }.get(state, ui.color("text_muted"))
         self.update_status.configure(text_color=color)
         self.update_check_button.configure(state="disabled" if snapshot["busy"] else "normal")
@@ -462,6 +519,17 @@ class SettingsView(ctk.CTkScrollableFrame):
             self.update_action_button.grid()
         else:
             self.update_action_button.grid_remove()
+        notes = snapshot["notes"]
+        if notes != self._displayed_notes:
+            self._displayed_notes = notes
+            self._release_notes.configure(state="normal")
+            self._release_notes.delete("1.0", "end")
+            self._release_notes.insert("1.0", notes)
+            self._release_notes.configure(state="disabled")
+        if notes:
+            self._release_notes.grid()
+        else:
+            self._release_notes.grid_remove()
 
     # ---------------------------------------------------------------- about
     def _build_about(self) -> None:
@@ -536,6 +604,9 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.hotkey_switch.set(settings.hotkey_enabled)
         self.strict_switch.set(settings.strict_hotkey)
         self.hotkey_value.configure(text=self.app.hotkey_label())
+        stop = ordered_tokens(parse_combo(settings.stop_hotkey) or ())
+        self.stop_hotkey_value.configure(text=ui.t("hotkey.stop_value",
+                                                  combo=ui.i18n.format_combo(stop) if stop else ui.t("hotkey.none")))
         self._version_label.configure(text=ui.t("app.version_label", version=self.app.VERSION))
         self._refresh_updates()
 
@@ -549,6 +620,6 @@ class SettingsView(ctk.CTkScrollableFrame):
 
     def retranslate(self) -> None:
         self.texts.apply()
-        for row in (self.hotkey_switch, self.strict_switch):
+        for row in (self.hotkey_switch, self.strict_switch, self.update_switch, self.download_switch):
             row.retranslate()
         self.refresh()
